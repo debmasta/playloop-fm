@@ -23,7 +23,11 @@ static struct {
     struct bta_mem mem[BTA_MEMS];                       /* the remembered devices, mem[0] the last one (bta_mem.c) */
     uint8_t nmem, page_i;                               /* how many; the one a connect pages (AUTO goes through them) */
     uint8_t key_new;                                    /* the address or a key changed: the settings record to save */
-} bta;
+} bta
+#ifdef BTA_ATTR
+BTA_ATTR                                                /* (PlayLoop FM BT: out of RAM) */
+#endif
+;
 
 static void bta_start(uint32_t m);
 static void bta_stop(void);

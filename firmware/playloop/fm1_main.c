@@ -1095,8 +1095,8 @@ void fm1_cstart(void)
     fm1_irq_init();
     for (d = _bss_start; d < _bss_end; d++) *d = 0;
     for (d = _pool_start; d < _pool_end; d++) *d = 0;
-#if PLAYLOOP_BLE
-    for (d = _bt_lo; d < _bt_hi; d++) *d = 0;    /* the Bluetooth memory outside RAM and pool (app_ble.ld) */
+#if PLAYLOOP_BLE || PLAYLOOP_BTA
+    for (d = _bt_lo; d < _bt_hi; d++) *d = 0;    /* the Bluetooth memory outside RAM and pool (app_ble.ld, app_bta.ld) */
     for (d = _bt2_lo; d < _bt2_hi; d++) *d = 0;
 #endif
     for (s = _data_load, d = _data_start; d < _data_end; s++, d++) *d = *s;

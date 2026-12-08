@@ -54,8 +54,8 @@
 
 extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
 extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
-#if PLAYLOOP_BLE
-extern uint32_t _bt_lo[], _bt_hi[], _bt2_lo[], _bt2_hi[];   /* app_ble.ld */
+#if PLAYLOOP_BLE || PLAYLOOP_BTA
+extern uint32_t _bt_lo[], _bt_hi[], _bt2_lo[], _bt2_hi[];   /* app_ble.ld, app_bta.ld */
 #endif
 
 #include "fm1_main.c"

@@ -184,6 +184,8 @@ def hal_file(name):
 
 def ld_script():
     """the linker script: app.ld, or app_ble.ld for --ble (--measure: its POOL widened, never packaged)"""
+    if BTA:
+        return FW / "app_bta.ld"
     if not BLE:
         return FW / "app.ld"
     ld = FW / "app_ble.ld"
@@ -352,10 +354,14 @@ def check(img, syms, dis, rt):
     rt_len = symv_in(syms, "_rt_end") - symv_in(syms, "_rt_start")
     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram_len}; pool {pool} B of {pool_len}; "
                  f"RAM code {rt_len} B of {region['RAMTEXT'][1]}")
-    if ram_len - bss < 4096:
-        (notes if MEASURE else errors).append(f"RAM headroom {ram_len - bss} B < 4096 B")
-    if pool_len - pool < 8192:
-        (notes if MEASURE else errors).append(f"pool headroom {pool_len - pool} B < 8192 B")
+    ram_min, pool_min = (256, 1024) if BTA else (4096, 8192)   # (--bta: the radio's stack takes the margins)
+    if BTA:
+        notes.append(f"bt: {symv_in(syms, '_bt_hi') - symv_in(syms, '_bt_lo')} B behind the RAM code, "
+                     f"{symv_in(syms, '_bt2_hi') - symv_in(syms, '_bt2_lo')} B behind .noinit")
+    if ram_len - bss < ram_min:
+        (notes if MEASURE else errors).append(f"RAM headroom {ram_len - bss} B < {ram_min} B")
+    if pool_len - pool < pool_min:
+        (notes if MEASURE else errors).append(f"pool headroom {pool_len - pool} B < {pool_min} B")
     if region["RAM"][0] + ram_len > region["POOL"][0] or region["POOL"][0] + pool_len > 0x01C74000:
         (notes if MEASURE else errors).append("RAM and POOL overlap or reach the stacks (0x01C74000)")
     if MEASURE:

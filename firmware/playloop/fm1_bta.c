@@ -16,7 +16,13 @@
 #define FELUCCA_BT_DIAG 0
 #define FELUCCA_DUAL 0
 #define FM1B_BTA_MEM 0
-#define IN_POOL __attribute__((section(".pool")))
+/* the memory: PlayLoop's RAM and pool are full, so the stack's buffers go where app_bta.ld leaves SRAM unused (as the
+ * BLE build's app_ble.ld does): .bt_bss behind the RAM code (RAMTEXT), .bt_heap behind .noinit; both zeroed at boot.
+ * The radio engine's own memory (its table, the LE window) stays in the pool */
+#define IN_POOL __attribute__((section(".bt_bss")))
+#define BTI_DMA_ATTR __attribute__((section(".pool")))
+#define BTA_ATTR __attribute__((section(".bt_bss")))
+#define BT_HEAP __attribute__((section(".bt_heap")))
 #define BTI_RING 12u
 #define BA_ATTR IN_POOL
 #define BP_MQ_ATTR IN_POOL
@@ -71,8 +77,8 @@ static int gb_trims(struct ble_rf_trims *t)
 static void gb_attach(void) { bti_attach(); }  /* boot, IRQs off, before the RAM top is locked: the two vectors, held */
 
 /* ---- the audio ring: the audio interrupt writes, the main loop reads */
-#define GB_RN 4096u                             /* ~93 ms: the longest the main loop may stand still */
-static int16_t gb_ring[2u * GB_RN] IN_POOL;
+#define GB_RN 2560u                             /* ~58 ms: the longest the main loop may stand still */
+static int16_t gb_ring[2u * GB_RN] BT_HEAP;
 static volatile uint32_t gb_rw, gb_rr, gb_drop;
 static volatile uint8_t gb_streaming;           /* the headphones play: the FM-1's own output silent */
 static volatile uint8_t gb_open;

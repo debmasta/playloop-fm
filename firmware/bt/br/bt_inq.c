@@ -60,8 +60,11 @@ void ble_wl82_rx_irq(void) {}
 #define BTI_OFF_FHS_TX 4200u                       /* the inquiry scan's FHS payload (18 B) */
 #define BTI_OFF_EIR_TX 4224u                       /* its EIR (25 B as stock's) */
 #define BTI_TAB_ALLOC (4480u + 2u * 344u)          /* (+ bt_page.c's two DH5 TX buffers, BP_OFF_TXB0 / 1) */
-static uint8_t bti_tab[BTI_TAB_ALLOC] IN_POOL __attribute__((aligned(4)));   /* zeroed (the pool); the engine's DMA */
-static uint8_t bti_le_bb[1536] IN_POOL __attribute__((aligned(4)));   /* the LE block's RAM window, no links (`ble`).
+#ifndef BTI_DMA_ATTR
+#define BTI_DMA_ATTR IN_POOL                       /* (PlayLoop FM BT: the engine's own memory stays in the pool) */
+#endif
+static uint8_t bti_tab[BTI_TAB_ALLOC] BTI_DMA_ATTR __attribute__((aligned(4)));   /* zeroed (the pool); the engine's DMA */
+static uint8_t bti_le_bb[1536] BTI_DMA_ATTR __attribute__((aligned(4)));   /* the LE block's RAM window, no links (`ble`).
                                                     * (GR!MM BT: 1.5 KB, not 64 B: all of BLE's 1508-byte block, the window as BLE's (the instance table,
                                                     * link 0's 324-byte control block at +0x40, its buffers); with 64 B
                                                     * what followed it in the pool (TAPE's state) was overwritten while
