@@ -2,8 +2,7 @@
 # Builds PlayLoop FM for the FM-1 on every push: the installable build/playloop.fwsc as a download.
 name: Firmware
 on:
-  push:
-  workflow_dispatch:
+  workflow_dispatch:   # (this fork: by hand; the push builds Build BTA)
 permissions:
   contents: read
 jobs:

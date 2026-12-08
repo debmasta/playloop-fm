@@ -20,6 +20,9 @@ volatile struct { uint32_t magic, pending, failed; } pl_bootguard __attribute__(
 #define bootguard pl_bootguard
 static volatile uint32_t audio_halves, audio_late, audio_max_us, audio_last_us, audio_t0, late_flash;
 static volatile uint8_t in_audio;
+#if PLAYLOOP_BTA
+static uint8_t bta_mute;
+#endif
 static volatile uint32_t t5_nested_ticks;
 static uint8_t flash_ok;
 
@@ -59,6 +62,10 @@ int plat_headphones(void)
     return state;
 }
 
+#if PLAYLOOP_BTA
+static int gb_feed(const int32_t *o, uint32_t n);   /* Bluetooth audio out (fm1_bta.c) */
+static void gb_idle(void);
+#endif
 static void audio_silence(void)              /* IRQs off: the DMA would loop stale audio (buzz) */
 {
     uint32_t i;
@@ -89,6 +96,9 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
                 o[2u * i + 1u] = (int32_t)(aR[i] * OUT_SCALE);
             }
         }
+#if PLAYLOOP_BTA
+        bta_mute = (uint8_t)gb_feed(o, HALF_FRAMES);   /* (the headphones: before USB ONLY's gain; the DAC muted below) */
+#endif
 #if FELUCCA_UAC
         if (uac.feed && usb_stems) {         /* the stems: K S H P mono (-6 dB, before the bus), the master L R */
             const float *sk = eng_stem(0), *ss = eng_stem(1), *sh = eng_stem(2), *sp = eng_stem(3);
@@ -122,6 +132,10 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
                 dac_gain = g1;
             }
         }
+#endif
+#if PLAYLOOP_BTA
+        if (bta_mute)                        /* streaming to the headphones: the FM-1's own output silent */
+            for (i = 0; i < HALF_WORDS; i++) o[i] = 0;
 #endif
         fm1_audio_ack_half();
         audio_halves++;
@@ -280,6 +294,9 @@ static void lcd_drain(void)                  /* everything queued out (other scr
     while (q_at < q_n || lcd_busy) {
         lcd_pump();
         if (q_at >= q_n) lcd_sync();
+#if PLAYLOOP_BTA
+        gb_idle();
+#endif
     }
 }
 
@@ -571,13 +588,19 @@ static void input_read(uint32_t ms)
 /* ------------------------------------------------------------ flash: 24 sectors in the XDATA areas */
 /* felucca-bsp FL_XDATA0 (0x93000..0x97000, 4 sectors) and FL_XDATA1 from 0xE8000 (20 sectors; Felucca keeps
  * its FM6 voice bank in 0xE7000): "a firmware's own data", outside Felucca's store */
-static uint32_t sector_off(int s) { return s < 4 ? 0x93000u + (uint32_t)s * 4096u : 0xE8000u + (uint32_t)(s - 4) * 4096u; }
+#if PLAYLOOP_BTA
+#define BTA_SEC 24                           /* the Bluetooth record (fm1_bta.c): 0xE7000, outside the store's 24 */
+#define NSEC 25
+#else
+#define NSEC 24
+#endif
+static uint32_t sector_off(int s) { return s == 24 ? 0xE7000u : s < 4 ? 0x93000u + (uint32_t)s * 4096u : 0xE8000u + (uint32_t)(s - 4) * 4096u; }
 
 int plat_flash_read(int s, uint32_t off, void *dst, uint32_t n)
 {
     uint8_t *d = (uint8_t *)dst;
     uint32_t a;
-    if (!flash_ok || s < 0 || s >= 24 || off + n > 4096u) return -1;
+    if (!flash_ok || s < 0 || s >= NSEC || off + n > 4096u) return -1;
     a = sector_off(s) + off;
     while (n) {                              /* 256-byte IRQ-off windows: the audio keeps up */
         uint32_t k = n > 256u ? 256u : n, f = irq_save();
@@ -593,7 +616,7 @@ int plat_flash_erase(int s)
 {
     uint32_t took, f, a;
     int rc;
-    if (!flash_ok || s < 0 || s >= 24) return -1;
+    if (!flash_ok || s < 0 || s >= NSEC) return -1;
     a = sector_off(s);
     if (!FL_XDATA_OK(a, 4096u)) return -8;
     f = irq_save();
@@ -618,7 +641,7 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
     static uint8_t bounce[256] __attribute__((aligned(4)));   /* the source must be in RAM */
     const uint8_t *p = (const uint8_t *)src;
     uint32_t a;
-    if (!flash_ok || s < 0 || s >= 24 || off + n > 4096u) return -1;
+    if (!flash_ok || s < 0 || s >= NSEC || off + n > 4096u) return -1;
     a = sector_off(s) + off;
     if (!FL_XDATA_OK(a, n)) return -8;
     while (n) {                              /* 32 bytes at a time: short IRQ-off windows, and each one timed */
@@ -652,7 +675,7 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     const uint32_t half_us = HALF_FRAMES * 1000000u / 44118u, margin = 300u;
     uint32_t a, h, t0, i, f, took = 0, el;
     int rc;
-    if (!flash_ok || s < 0 || s >= 24 || n == 0 || n > 32u || off + n > 4096u || (off & 255u) + n > 256u) return -1;
+    if (!flash_ok || s < 0 || s >= NSEC || n == 0 || n > 32u || off + n > 4096u || (off & 255u) + n > 256u) return -1;
     a = sector_off(s) + off;
     if (!FL_XDATA_OK(a, n)) return -8;
     if (check) {                             /* the last write: did a half come late after all? be slower */
@@ -852,6 +875,22 @@ const char *plat_version(void) { return "PLAYLOOP FM " PL_VERSION; }
 #if PLAYLOOP_BLE
 #include "fm1_ble.c"
 #else
+#if PLAYLOOP_BTA
+#include "fm1_bta.c"                         /* Bluetooth audio out (headphones): the radio is its own */
+#else
+int plat_bta_avail(void) { return 0; }
+int plat_bta_on(void) { return 0; }
+void plat_bta_power(int on) { (void)on; }
+void plat_bta_scan(void) {}
+int plat_bta_rows(void) { return 0; }
+int plat_bta_row(int r, char *name) { (void)r; name[0] = 0; return 0; }
+int plat_bta_connect(int r) { (void)r; return -1; }
+void plat_bta_hangup(void) {}
+int plat_bta_forget(int r) { (void)r; return -1; }
+int plat_bta_state(void) { return 0; }
+const char *plat_bta_status(void) { return ""; }
+const char *plat_bta_rev(void) { return ""; }
+#endif
 int plat_bt_avail(void) { return 0; }        /* (the plain build: no Bluetooth) */
 void plat_bt_enable(int on) { (void)on; }
 int plat_bt_state(void) { return 0; }
@@ -883,6 +922,9 @@ void plat_uboot(void)
 static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, the screen says so, reset */
 {
     char b[16];
+#if PLAYLOOP_BTA
+    gb_loop_ok = 0;                          /* (no Bluetooth work from the screen's drawing here) */
+#endif
     fm1_audio_stop();
     g_noclip();
     g_clear(C_INK);
@@ -896,10 +938,25 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
         for (i = 0; i < 8u; i++) b[3 + i] = H[(v >> (28u - 4u * i)) & 15u];
         b[11] = 0;
         g_caps(b, 8, 60, 2, C_PAPER);
+#if PLAYLOOP_BTA
+        v = (uint32_t)bta_state() << 24 | (uint32_t)bta.mode << 16 | (uint32_t)gb_streaming << 8 | (bti_st.phase & 255u);
+        b[0] = 'B'; b[1] = 'T'; b[2] = ' ';
+        for (i = 0; i < 8u; i++) b[3 + i] = H[(v >> (28u - 4u * i)) & 15u];
+        b[11] = 0;
+        g_caps(b, 8, 80, 2, C_PAPER);
+        g_caps(BTA_REV, 8, 100, 2, C_PAPER);
+#endif
     }
     lcd_full = 1;
     lcd_flush();
+#if PLAYLOOP_BTA
+    {
+        int k;
+        for (k = 0; k < 8; k++) { fm1_wdt_feed(); fm1_delay_ms(1000); }   /* (time for a photo) */
+    }
+#else
     fm1_delay_ms(3000);
+#endif
     fm1_reboot();
 }
 
@@ -939,6 +996,9 @@ static void pl_fm1_main(void)
 #if PLAYLOOP_BLE
     bt_bind();                               /* the radio's trim (a flash scan; the radio stays off) */
 #endif
+#if PLAYLOOP_BTA
+    if (flash_ok) gb_load();                 /* our address, the remembered devices and their keys */
+#endif
     pl_app_init(FS_HZ, 0);
     audio_silence();
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);
@@ -947,6 +1007,9 @@ static void pl_fm1_main(void)
     trs_midi_init();
     PL_DIAG_MARK(11);
     fm1_timer5_start(isr_timer5, 4);         /* above ALNK0 (3): the scan nests into the render */
+#if PLAYLOOP_BTA
+    gb_attach();                             /* the radio's two vectors, before the RAM top is locked (held) */
+#endif
     fm1_guard_lock_top();
     fm1_irq_enable_all();
     PL_DIAG_MARK(12);
@@ -973,6 +1036,9 @@ static void pl_fm1_main(void)
         host_service(m);                         /* the Launchpad, when the port hosts it */
 #if PLAYLOOP_BLE
         bt_service();                            /* the radio's slice, the link, MIDI clock both ways */
+#endif
+#if PLAYLOOP_BTA
+        gb_poll();                               /* the stack's receptions, the audio to the headphones */
 #endif
         usb_retry(m);
         if (m > 30000u && bootguard.pending) {   /* it runs: the next boot is not a loop */

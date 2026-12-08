@@ -50,6 +50,7 @@ PRODUCT = "FM-1_970"                # package identity, MODEL_NUMBER as the upda
 VERSION = None
 DIAG = False                         # --diag: start-up stages drawn on the screen
 BLE = False                          # --ble: the Bluetooth MIDI build (firmware/ble, the JieLi BT libraries)
+BTA = False                          # --bta: Bluetooth audio out to headphones (firmware/bt, no JieLi libraries)
 MEASURE = False                      # --ble --measure: link with room to spare, report the sizes, no package
 # the app's units: the sound engine at -O2 (the audio interrupt), everything else -Os
 APP_UNITS = ["pl_engine.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
@@ -243,6 +244,8 @@ def build_app():
     flags = [*CFLAGS, *FPU, *HAL_INC, "-Iapp", "-Ifirmware/playloop", "-DPL_FM1=1", f'-DFELUCCA_ID="{PRODUCT}"']
     if BLE:                         # (large program: every unit may call the RAM-resident memcpy, --wrap=memcpy)
         flags += ["-Ifirmware", "-Ifirmware/ble", "-DPLAYLOOP_BLE=1", "-mllvm", "-pi32v2-large-program=true"]
+    if BTA:                         # (the radio's drivers and the stack: header-only, in the platform unit)
+        flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"]
     if VERSION:
         flags.append(f'-DPL_VERSION="{VERSION}"')
     if DIAG:
@@ -383,18 +386,26 @@ def mmio_check():
 
 
 def main():
-    global PRODUCT, VERSION, DIAG, BLE, MEASURE, OUT, LDR
+    global PRODUCT, VERSION, DIAG, BLE, BTA, MEASURE, OUT, LDR
     ap = argparse.ArgumentParser()
     ap.add_argument("--release", metavar="X.Y", help="release build: version string vX.Y in the package name")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
     ap.add_argument("--diag", action="store_true", help="diagnostic build: each start-up stage drawn on the screen")
     ap.add_argument("--ble", action="store_true", help="the Bluetooth MIDI build: build/playloop-bt.fwsc")
+    ap.add_argument("--bta", action="store_true", help="Bluetooth audio out (headphones): build/playloop-bta.fwsc")
     ap.add_argument("--measure", action="store_true", help="(--ble) report the memory use only, no package")
     a = ap.parse_args()
     DIAG = a.diag
     BLE, MEASURE = a.ble or os.environ.get("PLAYLOOP_BLE") == "1", a.measure
     name = "playloop-diag.fwsc" if a.diag else "playloop.fwsc"
     pkg_dir = OUT
+    BTA = a.bta
+    if BTA and BLE:
+        raise SystemExit("--bta and --ble: one radio, one of them")
+    if BTA:
+        name = name.replace("playloop", "playloop-bta")
+        OUT = SRC / "build" / "bta"
+        LDR = OUT / "loader"
     if BLE:
         import ble_libs
         ble_libs.libs()             # pinned libraries first: a wrong SDK stops before anything is built
@@ -408,7 +419,7 @@ def main():
         # release identity carries the version (the hub and the players update in place): 1.2.0 -> FM-1_97010200
         _v = [int(x) for x in re.match(r"\d+(\.\d+)?(\.\d+)?", a.release).group(0).split(".")] + [0, 0]
         PRODUCT = f"FM-1_970{_v[0]}{_v[1]:02d}{_v[2]:02d}"
-        name = f"playloop{'-bt' if BLE else ''}-{a.release}.fwsc"
+        name = f"playloop{'-bt' if BLE else '-bta' if BTA else ''}-{a.release}.fwsc"
     if not (FW / "bsp" / "chip" / "fm1_cc.h").exists():
         raise SystemExit("firmware/bsp is empty (felucca-bsp)")
     fm1pkg_make.SDK = a.sdk

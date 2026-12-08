@@ -70,6 +70,7 @@ typedef struct {
     char load_txt[24];
     int full_redraw;
     int pad_flash[NTRK];                 /* a track pad was hit: its letter flashes */
+    int btv, bt_sel;                     /* SETUP's Bluetooth view (the --bta build: GLO again), its device row */
 } ui_t;
 extern ui_t U;
 
@@ -118,6 +119,22 @@ int plat_bt_avail(void);
 void plat_bt_enable(int on);
 int plat_bt_state(void);                 /* 0 off, 1 starting, 2 looking, 3 connecting, 4 connected, 5 failed */
 const char *plat_bt_peer(void);          /* the linked device's name ("" none) */
+/* Bluetooth audio out (the --bta build; else plat_bta_avail() is 0): A2DP to headphones and speakers. The rows: the
+ * remembered devices first (0 the last one used), then what a scan found */
+int plat_bta_avail(void);
+int plat_bta_on(void);
+void plat_bta_power(int on);
+void plat_bta_scan(void);
+int plat_bta_rows(void);
+int plat_bta_row(int r, char *name);     /* name: 17 bytes -> 1 remembered, 2 found, 0 none */
+int plat_bta_connect(int r);             /* 0 connecting, -1 nothing there */
+void plat_bta_hangup(void);
+int plat_bta_forget(int r);              /* a remembered row: 0 forgotten */
+int plat_bta_state(void);                /* 0 off 1 scanning 2 found 3 none 4 paging 5 linked 6 setup 7 playing
+                                          * 8 refused 9 no device 10 failed 11 ready */
+const char *plat_bta_status(void);       /* a word for the screen */
+const char *plat_bta_rev(void);
+int ui_playing(void);                    /* the sequencer runs (the platform waits for a stop to write the flash) */
 void plat_midi_rt(uint8_t st);           /* MIDI clock / start / stop out (from the audio interrupt): USB and Bluetooth */
 int plat_grid_state(void);               /* 0 off, 1 looking for one, 2 connected */
 const char *plat_grid_detail(void);

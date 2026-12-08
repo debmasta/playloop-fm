@@ -482,6 +482,24 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
         break;
     }
     case PG_SETUP:
+        if (U.btv) {                                   /* the Bluetooth view (the --bta build) */
+            static const char *const SH[12] = {"OFF", "SCAN", "FOUND", "NONE", "CALL", "LINK", "SETUP", "PLAY",
+                                               "REFUSED", "NO DEV", "FAILED", "READY"};
+            char nm[18];
+            int st = plat_bta_state(), n = plat_bta_rows(), kind = plat_bta_row(U.bt_sel, nm);
+            slot_label(&k[0], "Bluetooth"); pl_strncpy(k[0].value, plat_bta_on() ? "ON" : "OFF", 20);
+            k[0].frac = plat_bta_on() ? 1.0f : 0.0f;
+            slot_label(&k[1], "Scan"); pl_strncpy(k[1].value, st == 1 ? "..." : "TURN", 20);
+            k[1].frac = st == 1 ? (float)(frame % 60) / 59.0f : 0.0f;
+            slot_label(&k[2], "Device");
+            if (kind) { g_fmt(k[2].value, 20, "%s%s", kind == 1 ? "*" : "", nm); upcase(k[2].value); }
+            else pl_strncpy(k[2].value, "-", 20);
+            k[2].frac = n > 1 ? (float)U.bt_sel / (float)(n - 1) : 0.0f;
+            slot_label(&k[3], "Connect"); pl_strncpy(k[3].value, SH[st % 12], 20);
+            k[3].frac = st == 7 ? 1.0f : st >= 4 && st <= 6 ? 0.5f : 0.0f;
+            g_fmt(cap, capn, "BT %s: %s", plat_bta_rev(), plat_bta_status());
+            break;
+        }
         /* COLORS: the palettes, each plain then inverted (the screen shows which); USB: BOTH plays on the
          * device and over USB, ONLY silences the device while a computer records, STEMS gives the computer 6
          * channels (K S H P, the master L R; the FM-1 shows up anew) */
@@ -1471,7 +1489,7 @@ static void draw_knob_rows(const char *const info[4], int meters)
         g_rect(x, y, w, h, C_INK);
         g_notch(x, y, w, 8, C_INK);
         g_caps(lab, x + 6, y + 5, 2, C_INK);
-        if (info) g_text(r == 3 && U.page == PG_SETUP && SET.sync >= 3 ? cap : info[r], x + 6, y + 17, C_INK);   /* (the clock's state) */
+        if (info) g_text((r == 3 && U.page == PG_SETUP && (U.btv || SET.sync >= 3)) ? cap : info[r], x + 6, y + 17, C_INK);   /* (the clock's state) */
         fit_value(k[r].value, x + w - 6 - (g_caps_w(k[r].value, 3) <= 90 ? g_caps_w(k[r].value, 3) : 90), y + 5, y + 3, 90, 3, C_INK);
         g_fill(x + 4, y + h - 5, w - 8, 1, C_INK);    /* the setting, as a bar along the bottom */
         if (k[r].bi) {                                 /* (pan: from the middle) */
@@ -1817,7 +1835,11 @@ static void draw_band_content(int kind, int y)
                 g_text("hold K S H P: its clock", BAND_X, y + 18, C_INK);
             }
         } else if (U.page == PG_SETUP) {               /* SETUP at rest: who made it */
-            if (SET.usb_only >= 3) {                   /* GRID: what the port sees, all the time */
+            if (U.btv) {                               /* Bluetooth: its state, what K4 does */
+                g_fmt(b, sizeof b, "Bluetooth: %s", plat_bta_status());
+                g_text(b, BAND_X, y + 2, C_INK);
+                g_text("K4 > connect, < drop / forget", BAND_X, y + 18, C_INK);
+            } else if (SET.usb_only >= 3) {                   /* GRID: what the port sees, all the time */
                 g_fmt(b, sizeof b, "%s: %s", plat_grid_model() == 4 ? "Grid" : "Launchpad", plat_grid_detail());
                 g_text(b, BAND_X, y + 2, C_INK);
                 g_text(plat_grid_why()[0] ? plat_grid_why() : plat_grid_model() == 3 ? grid_pad_line()
@@ -1887,6 +1909,7 @@ void ui_draw(void)
 {
     fx_clocks_run();
     static const char *const SETUP_INFO[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Midi In, PO, Volca"};
+    static const char *const BT_INFO[4] = {"Headphones, speakers", "Turn: headphones in pairing", "* remembered", ""};
     char t[24];
     g_noclip();
     if (U.help) { draw_help(); return; }
@@ -1914,7 +1937,7 @@ void ui_draw(void)
         draw_knob_rows(tracks_held() >= 0 ? TRK_INFO : MIX_INFO, 1);
         break;
     }
-    case PG_SETUP: draw_knob_rows(SETUP_INFO, 0); break;
+    case PG_SETUP: draw_knob_rows(U.btv ? BT_INFO : SETUP_INFO, 0); break;
     case PG_LFO: draw_lfo(); break;
     case PG_SYNTH: draw_synth(); break;
     case PG_PATTERN: case PG_SONG: case PG_LIB: draw_slots(); break;

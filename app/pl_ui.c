@@ -34,7 +34,8 @@ static uint32_t undo_at;
 static const char *const PAGE_NAMES[NPAGES] = {
     "STEP", "TRACKS", "PITCH", "GROOVE", "SOUND", "SYNTH", "RANDOM", "PUNCH-IN", "MIX", "PATTERNS", "SONG",
     "LIBRARY", "SETUP", "LFO"};
-const char *page_name(int p) { return PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
+const char *page_name(int p) { return p == PG_SETUP && U.btv ? "BLUETOOTH" : PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
+int ui_playing(void) { return Q.playing; }
 
 /* the page map, as on the Playdate: rows of step pages, sound pages, the mix and setup, the arrangement */
 const int8_t NAV_SLOT[16] = {
@@ -98,7 +99,7 @@ const char *page_again(int p)
     case PG_SYNTH: return "EDIT again: next row";
     case PG_RANDOM: return "ARP again: roll";
     case PG_MIX: return "GLO again: Setup";
-    case PG_SETUP: return "GLO again: Mix";
+    case PG_SETUP: return plat_bta_avail() && !U.btv ? "GLO again: Bluetooth" : "GLO again: Mix";
     case PG_PATTERN: return "SEQ again: Song";
     case PG_SONG: return "SEQ again: Patterns, hold: fill";
     case PG_LIB: return "SAVE again: save";
@@ -182,6 +183,7 @@ int ui_lfo_sel(void) { int h = tracks_held(); return h >= 0 ? h + 1 : lfo_pick; 
 static void go_page(int p)
 {
     if (p == U.page) return;
+    U.btv = 0;
     U.hdr_focus_t = now_ms;                           /* a cut; the header shows the new page's name, big, the pip glides */
     U.page = p;
     U.full_redraw = 1;
@@ -274,6 +276,33 @@ void ui_touch_bend(int px)
     if (!fx_any_live() || Q.focus_fx < 0) return;
     fx_bend(Q.focus_fx, (float)px / 120.0f);
     ui_mark_dirty();
+}
+
+/* SETUP's Bluetooth view (the --bta build): K1 on / off, K2 a scan (the headphones in pairing mode), K3 the device,
+ * K4 right: connect it, left: disconnect (not connected: forget a remembered one). A turn acts once */
+static void bt_knob(int k, int d)
+{
+    static uint32_t act_t;
+    char nm[18];
+    int n = plat_bta_rows(), st = plat_bta_state();
+    if (k == 2) { U.bt_sel = pl_clampi(U.bt_sel + d, 0, n > 0 ? n - 1 : 0); return; }
+    if (now_ms - act_t < 700u) return;
+    act_t = now_ms;
+    if (k == 0) { plat_bta_power(d > 0); toast(d > 0 ? "bluetooth on" : "bluetooth off"); return; }
+    if (k == 1) { if (d > 0) { plat_bta_scan(); toast("scanning: pairing mode on"); } return; }
+    if (d > 0) {
+        if (!plat_bta_row(U.bt_sel, nm)) { toast("no device: scan first"); return; }
+        if (plat_bta_connect(U.bt_sel)) { toast("cannot connect"); return; }
+        U.bt_sel = 0;                                /* (it is the first row now) */
+        toast("connecting");
+    } else if (st >= 4 && st <= 7) {
+        plat_bta_hangup();
+        toast("disconnected");
+    } else if (plat_bta_row(U.bt_sel, nm) == 1) {
+        plat_bta_forget(U.bt_sel);
+        U.bt_sel = 0;
+        toast("forgotten");
+    }
 }
 
 static void knob(int k, int d)
@@ -381,6 +410,7 @@ static void knob(int k, int d)
         }
         break;
     case PG_SETUP:
+        if (U.btv) { bt_knob(k, d); U.full_redraw = 1; break; }
         if (k == 0) {                    /* the palettes, each plain and inverted: twice as many looks */
             int c = (SET.palette * 2 + SET.invert + (d > 0 ? 1 : PL_NPAL * 2 - 1)) % (PL_NPAL * 2);
             SET.palette = (uint8_t)(c / 2); SET.invert = (uint8_t)(c & 1);
@@ -968,7 +998,10 @@ static void button_down(int b)
         if (U.page == PG_SYNTH) { U.sub = (U.sub + 1) % 5; U.full_redraw = 1; }
         else go_page(PG_SYNTH);
         break;
-    case B_GLO: go_page(U.page == PG_MIX ? PG_SETUP : PG_MIX); break;
+    case B_GLO:
+        if (U.page == PG_SETUP && !U.btv && plat_bta_avail()) { U.btv = 1; U.hdr_focus_t = now_ms; U.full_redraw = 1; }
+        else go_page(U.page == PG_MIX ? PG_SETUP : PG_MIX);
+        break;
     case B_SEQ: if (U.page != PG_SONG) { go_page(U.page == PG_PATTERN ? PG_SONG : PG_PATTERN); btn_used[B_SEQ] = 1; } break;   /* (on SONG: on release, a hold fills) */
     case B_SAVE: break;                           /* (on release: a hold keeps the evolve variation) */
     case B_ARP: {

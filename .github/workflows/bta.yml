@@ -1,0 +1,42 @@
+# PlayLoop FM BT (a personal fork): every push to main builds the firmware with Bluetooth audio out (tools/build.py
+# --bta) and publishes it as the release "bta-dev" (playloop-bta.fwsc), with the build log
+name: Build BTA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bta
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Host simulator
+        run: cd host && ./build.sh && ./sim t_func.txt > /dev/null && ./sim t_pages.txt > /dev/null
+      - name: JieLi toolchain and AC79 SDK (cached)
+        uses: actions/cache@v5
+        with:
+          path: ~/.jieli
+          key: jieli-${{ hashFiles('tools/get_toolchain.sh', 'tools/ci_fetch_sdk.sh') }}
+      - name: Fetch toolchain and SDK
+        run: |
+          sudo apt-get install -y -q libtinfo5 libncurses5 || true
+          [ -e ~/.jieli/toolchain ] || tools/get_toolchain.sh
+          tools/ci_fetch_sdk.sh ~/.jieli/ac79-sdk
+      - name: Build firmware (Bluetooth audio)
+        run: |
+          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
+          set -o pipefail; python3 tools/build.py --bta 2>&1 | tee build.log
+      - name: Published as the release "bta-dev"
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch build.log; files="build.log"
+          [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
+          gh release delete bta-dev -y --cleanup-tag 2>/dev/null || true
+          gh release create bta-dev $files --prerelease --title "PlayLoop FM BT (dev)" --notes "Bluetooth audio out: ${GITHUB_SHA::7}" --target "$GITHUB_SHA"

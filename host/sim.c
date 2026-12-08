@@ -133,6 +133,18 @@ static uint32_t st_tc;
 
 static int sim_bt, sim_bt_on;            /* bt 1: as the Bluetooth build (linked at once when on) */
 int plat_bt_avail(void) { return sim_bt; }
+int plat_bta_avail(void) { return 0; }      /* (Bluetooth audio out: the --bta firmware only) */
+int plat_bta_on(void) { return 0; }
+void plat_bta_power(int on) { (void)on; }
+void plat_bta_scan(void) {}
+int plat_bta_rows(void) { return 0; }
+int plat_bta_row(int r, char *name) { (void)r; name[0] = 0; return 0; }
+int plat_bta_connect(int r) { (void)r; return -1; }
+void plat_bta_hangup(void) {}
+int plat_bta_forget(int r) { (void)r; return -1; }
+int plat_bta_state(void) { return 0; }
+const char *plat_bta_status(void) { return ""; }
+const char *plat_bta_rev(void) { return ""; }
 void plat_bt_enable(int on) { sim_bt_on = on && sim_bt; }
 int plat_bt_state(void) { return sim_bt_on ? 4 : 0; }
 const char *plat_bt_peer(void) { return sim_bt_on ? "FOMAJAM 1A2B" : ""; }
