@@ -246,7 +246,7 @@ static void gb_poll(void)
         gb_to_rec();
         gb_dirty = 1;
     }
-    if (gb_dirty && gb_settled() && !eng_playing()) {
+    if (gb_dirty && gb_settled() && !ui_playing()) {
         gb_dirty = 0;
         if (gb_save())
             gb_say("not saved");
