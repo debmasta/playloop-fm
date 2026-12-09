@@ -70,7 +70,8 @@ typedef struct {
     char load_txt[24];
     int full_redraw;
     int pad_flash[NTRK];                 /* a track pad was hit: its letter flashes */
-    int btv, bt_sel;                     /* SETUP's Bluetooth view (the --bta build: GLO again), its device row */
+    int btv, bt_sel;
+    int fxb;                             /* the FX page's bank: 0 PlayLoop's 16, 1 bank B (FX again) */                     /* SETUP's Bluetooth view (the --bta build: GLO again), its device row */
 } ui_t;
 extern ui_t U;
 
@@ -161,6 +162,7 @@ void ui_grid_pad(int ch, int vel);       /* a track's sound, as its black key (R
 void ui_grid_padmode(void);              /* pad controller: toggle punch-ins / finger drumming */
 void ui_grid_rec(void);                  /* REC on / off, as the FM-1's REC */
 const uint8_t *ui_fx_pixels(void);       /* a punch-in's scene now, 24 x 24 (1 lit), or 0 (pl_draw.c) */
+const char *const *ui_fx_icon(int fx);   /* its 8 x 8 icon (pl_icons.h FXIC) */
 float ui_fx_clock(int fx);               /* its animation clock (pl_draw.c; NFX: the morph layer) */
 
 #endif

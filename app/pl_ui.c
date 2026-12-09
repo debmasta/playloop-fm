@@ -34,7 +34,7 @@ static uint32_t undo_at;
 static const char *const PAGE_NAMES[NPAGES] = {
     "STEP", "TRACKS", "PITCH", "GROOVE", "SOUND", "SYNTH", "RANDOM", "PUNCH-IN", "MIX", "PATTERNS", "SONG",
     "LIBRARY", "SETUP", "LFO"};
-const char *page_name(int p) { return p == PG_SETUP && U.btv ? "BLUETOOTH" : PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
+const char *page_name(int p) { return p == PG_FX && U.fxb ? "PUNCH-IN B" : p == PG_SETUP && U.btv ? "BLUETOOTH" : PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
 int ui_playing(void) { return Q.playing; }
 
 /* the page map, as on the Playdate: rows of step pages, sound pages, the mix and setup, the arrangement */
@@ -55,7 +55,7 @@ const char *nav_info(int slot)
     case PG_SOUND: return "Pick and roll sounds";
     case PG_SYNTH: return "Shape the sounds";
     case PG_RANDOM: return "Roll grooves and kits";
-    case PG_FX: return "Hold effects, record";
+    case PG_FX: return U.fxb ? "Bank B: FX again for A" : "Hold effects, FX again: B";
     case PG_MIX: return "Level, comp, drive, verb; hold K S H P: the track";
     case NAV_TEMPO: return "Tempo and swing";
     case PG_SETUP: return "Colours, USB, LEDs, sync";
@@ -354,8 +354,12 @@ static void knob(int k, int d)
         U.full_redraw = 1;                            /* (the die in the header) */
         break;
     case PG_FX:                                       /* KNOB 1 picks an effect, KNOB 4 sets its amount */
-        if (Q.focus_fx < 0) Q.focus_fx = 0;
-        if (k == 0) { Q.focus_fx = (Q.focus_fx + d % NFX + NFX) % NFX; U.fx_row = Q.focus_fx / 4; }
+        if (Q.focus_fx < 0 || Q.focus_fx / 16 != U.fxb) Q.focus_fx = (Q.focus_fx < 0 ? 0 : FXA(Q.focus_fx)) + 16 * U.fxb;
+        if (k == 0) {                                 /* (across both banks: the page follows) */
+            Q.focus_fx = (Q.focus_fx + d % NFX + NFX) % NFX;
+            U.fx_row = FXA(Q.focus_fx) / 4;
+            if (U.fxb != Q.focus_fx / 16) { U.fxb = Q.focus_fx / 16; U.full_redraw = 1; }
+        }
         else if (k == 3) { fx_bend(Q.focus_fx, (float)d / 24.0f); ui_mark_dirty(); }
         break;
     case PG_LFO: {                                   /* the LFO picked (all tracks, or K S H P): shape, rate, target, depth */
@@ -669,15 +673,16 @@ void ui_grid_mute(int ch)
     toast(msg);
 }
 
-static uint16_t grid_fx;                              /* punch-ins the Launchpad holds */
+static uint32_t grid_fx;                              /* punch-ins the Launchpad holds */
 void ui_grid_fx(int k, int on)
 {
-    if (on) grid_fx |= (uint16_t)(1u << k);
-    else grid_fx &= (uint16_t)~(1u << k);
+    if (on && k < NFXA) k += 16 * U.fxb;              /* (its 4 x 4: the bank on screen) */
+    if (on) grid_fx |= 1u << k;
+    else grid_fx &= ~(1u << k);
     if (on) {
         Q.fx_live[k] = 1;
         Q.focus_fx = k;
-        U.fx_row = k / 4;
+        U.fx_row = FXA(k) / 4;
         if (rec) undo_touch(U_LANE, Q.cur_slot, 0);
     } else {
         Q.fx_live[k] = 0;
@@ -801,9 +806,10 @@ int ui_fx_held(void) { return (prev.buttons >> B_FX) & 1u; }
 static void white_down(int w, int key)
 {
     step_t *s = cur_steps();
-    if (fx_mode()) {                                  /* punch-in */
-        Q.fx_live[w] = 1;
-        Q.focus_fx = w;
+    if (fx_mode()) {                                  /* punch-in (the bank on screen) */
+        int k = w + 16 * U.fxb;
+        Q.fx_live[k] = 1;
+        Q.focus_fx = k;
         U.fx_row = w / 4;
         btn_used[B_FX] = 1;
         if (rec) undo_touch(U_LANE, Q.cur_slot, 0);
@@ -863,8 +869,8 @@ static void white_down(int w, int key)
 static void white_up(int w, int key, uint32_t held)
 {
     step_t *s = cur_steps();
-    if (Q.fx_live[w] && fx_mode()) { Q.fx_live[w] = 0; return; }
-    Q.fx_live[w] = 0;
+    if ((Q.fx_live[w] || Q.fx_live[w + 16]) && fx_mode()) { Q.fx_live[w] = Q.fx_live[w + 16] = 0; return; }
+    Q.fx_live[w] = Q.fx_live[w + 16] = 0;
     switch (U.page) {
     case PG_TRACK: case PG_LFO: return;
     case PG_PATTERN:
@@ -1078,7 +1084,15 @@ static void button_up(int b, uint32_t held)
     if (b == B_SAVE && !btn_used[B_SAVE]) save_press();
     if (b == B_SEQ && U.page == PG_SONG && !btn_used[B_SEQ]) go_page(PG_PATTERN);
     if (b == B_HOME && !btn_used[B_HOME] && held < NAV_HOLD_MS) go_page(U.page == PG_STEP ? PG_TRACK : PG_STEP);   /* again: TRACKS */
-    if (b == B_FX && !btn_used[B_FX] && held < TAP_MS) go_page(PG_FX);
+    if (b == B_FX && !btn_used[B_FX] && held < TAP_MS) {
+        if (U.page == PG_FX) {                        /* FX again: the other bank (PlayLoop FM BT) */
+            U.fxb ^= 1;
+            Q.focus_fx = (Q.focus_fx < 0 ? 0 : FXA(Q.focus_fx)) + 16 * U.fxb;
+            U.hdr_focus_t = now_ms;
+            U.full_redraw = 1;
+            toast(U.fxb ? "fx bank B" : "fx bank A");
+        } else go_page(PG_FX);
+    }
     if (b == B_ARP && U.page == PG_RANDOM && !btn_used[B_ARP]) roll(0);
     if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b]) {
         int p = U.page + (b == B_OCTUP ? 1 : -1);
@@ -1293,7 +1307,7 @@ rest:
 
     /* the sequencer: punch-in, recording, scheduling */
     Q.live_bits = 0;
-    for (i = 0; i < NFX; i++) if (Q.fx_live[i]) Q.live_bits |= (uint16_t)(1u << i);
+    for (i = 0; i < NFX; i++) if (Q.fx_live[i]) Q.live_bits |= 1u << i;
     if (Q.focus_fx >= 0 && !Q.fx_live[Q.focus_fx] && U.page != PG_FX) Q.focus_fx = -1;
     Q.rec_arm = rec && Q.playing && (Q.live_bits || Q.erasing);
     if (Q.rec_arm && Q.live_bits) ui_mark_dirty();
@@ -1361,7 +1375,8 @@ void ui_leds(void)
     for (w = 0; w < 16; w++) {
         uint8_t *l = &pl_leds[NBTN + WHITE_KEY[w]];
         if (fx_mode()) {
-            *l = Q.fx_live[w] ? LED_ON : ((Q.shown_bits >> w) & 1u) ? LED_MID : LED_OFF;
+            int k = w + 16 * U.fxb;
+            *l = Q.fx_live[k] ? LED_ON : ((Q.shown_bits >> k) & 1u) ? LED_MID : LED_OFF;
         } else if (U.page == PG_PATTERN) {
             *l = (Q.queued == w) ? LED_BREATH : (Q.cur_slot == w) ? LED_ON : pattern_has_notes(w) ? LED_MID : LED_OFF;
         } else if (U.page == PG_SONG) {

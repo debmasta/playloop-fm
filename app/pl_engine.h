@@ -16,8 +16,14 @@
 /* master fx mask bits (as the original engine) */
 enum {
     FXE_ECHO = 1, FXE_CRUSH = 2, FXE_TAPE = 4, FXE_REV = 8, FXE_SPEW = 16, FXE_RING = 64,
-    FXE_FUZZ = 128, FXE_SWEEP = 512
+    FXE_FUZZ = 128, FXE_SWEEP = 512,
+    /* bank B (PlayLoop FM BT) */
+    FXE_GRAIN = 1 << 10, FXE_GATE = 1 << 11, FXE_PUMP = 1 << 12, FXE_ORBE = 1 << 13, FXE_RUSH = 1 << 14,
+    FXE_S950 = 1 << 15, FXE_AGE = 1 << 16, FXE_SCATTER = 1 << 17, FXE_SUB = 1 << 18, FXE_PAN = 1 << 19,
+    FXE_WIDE = 1 << 20, FXE_PHASER = 1 << 21, FXE_CHORUS = 1 << 22, FXE_COMB = 1 << 23, FXE_SPACE = 1 << 24,
+    FXE_DUB = 1 << 25
 };
+#define ENG_NFXB 16
 
 typedef struct {
     uint32_t time;              /* engine clock, samples */
@@ -47,6 +53,7 @@ void eng_set_tempo(float bpm);
 void eng_set_capture(int on);
 void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, int echo_16ths,
                        float spew_fb01, float ring_hz, int sweep_16ths, uint32_t anchor, float samples_per_16th);
+void eng_set_fx_b(const float *v);              /* bank B's values (ENG_NFXB, FX_GRAIN's order, as fx_value) */
 void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */

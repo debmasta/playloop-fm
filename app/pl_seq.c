@@ -6,7 +6,7 @@
 #include "pl_port.h"
 #include "pl_gfx.h"
 
-static void fxq_push(uint32_t t, uint16_t bits);
+static void fxq_push(uint32_t t, uint32_t bits);
 
 song_t S PL_POOL;
 chan_t CH[NTRK];
@@ -128,9 +128,9 @@ int fx_bend(int k, float delta)
     return FXDEF[k].kind == 0 && fx_value_of(k, S.fxamt[k]) != before;
 }
 
-uint16_t fx_engine_mask(uint16_t bits)
+uint32_t fx_engine_mask(uint32_t bits)
 {
-    uint16_t m = 0;
+    uint32_t m = 0;
     int k;
     for (k = 0; k < NFX; k++)
         if ((bits >> k) & 1u) m |= FXDEF[k].eng;
@@ -615,7 +615,7 @@ static void tick(uint32_t t)
     pattern_t *pat;
     int bpos, live, mode, anchor = 0, rep_len, ratchet, skip = 0, i, k;
     uint32_t sw;
-    uint16_t bits = 0;
+    uint32_t bits = 0;
     float dur;
 
     if (Q.tick_count % STEPS == 0) {               /* bar line: change pattern here */
@@ -661,8 +661,8 @@ static void tick(uint32_t t)
             e->mask = 0;
             for (k = 0; k < NFX; k++)
                 if (Q.fx_live[k]) {
-                    e->mask |= (uint16_t)(1u << k);
-                    e->amt[k] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
+                    e->mask |= 1u << k;
+                    e->amt[FXA(k)] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
                 }
             Q.lane_pop[bpos] = 0;
         }
@@ -673,12 +673,12 @@ static void tick(uint32_t t)
         if (live) { on = Q.fx_live[k]; a = S.fxamt[k]; }
         else {
             on = (pat->fx[bpos].mask >> k) & 1u;
-            a = on ? pat->fx[bpos].amt[k] / 255.0f : S.fxamt[k];
+            a = on ? pat->fx[bpos].amt[FXA(k)] / 255.0f : S.fxamt[k];
         }
-        if (!Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) on = 1;   /* an LFO switches it */
+        if (k < NFXA && !Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) on = 1;   /* an LFO switches it */
         Q.fx_on[k] = (uint8_t)on;
         Q.fx_use[k] = a;
-        if (on) bits |= (uint16_t)(1u << k);
+        if (on) bits |= 1u << k;
     }
     fxq_push(t, bits);
 
@@ -851,14 +851,14 @@ void seq_schedule(uint32_t extra)
 /* ------------------------------------------------------------ the fx queue */
 /* recorded fx are scheduled ahead like notes; this queue releases them at their time */
 static uint32_t fxq_t[32];
-static uint16_t fxq_b[32];
+static uint32_t fxq_b[32];
 static uint8_t fxq_ok[32];
 static int fxq_head;
 static uint32_t fxq_due_t;
-static uint16_t fxq_due;
+static uint32_t fxq_due;
 static int fxq_has;
 
-static void fxq_push(uint32_t t, uint16_t bits)
+static void fxq_push(uint32_t t, uint32_t bits)
 {
     fxq_head = (fxq_head + 1) & 31;
     fxq_t[fxq_head] = t;
@@ -872,7 +872,7 @@ static float fx_now(int k, int j) { return lfo_amt[j] >= 0.0f ? fx_value_of(k, l
 void seq_apply_fx(void)
 {
     uint32_t now = eng_now();
-    uint16_t bits;
+    uint32_t bits;
     int n;
     for (n = 0; n < 32; n++) {
         uint32_t t = fxq_t[n];
@@ -892,8 +892,8 @@ void seq_apply_fx(void)
             lfo_amt[j] = -1.0f;
             if (pos < 0.0f || Q.fx_live[k]) continue;
             if (lfo_on(0) && S.lfo[0].tgt == LT_FX + k) {   /* (the mix: only the LFO for all tracks) */
-                if (lfo_fx(0, k, pos, &a)) { lfo_amt[j] = a; bits |= (uint16_t)(1u << k); }
-                else bits &= (uint16_t)~(1u << k);
+                if (lfo_fx(0, k, pos, &a)) { lfo_amt[j] = a; bits |= 1u << k; }
+                else bits &= ~(1u << k);
             }
         }
     }
@@ -904,4 +904,10 @@ void seq_apply_fx(void)
     eng_set_fx_values(fx_now(FX_CRUSH, 1) / 100.0f, fx_value(FX_TAPE), (int)fx_value(FX_REV),
                       fx_now(FX_FUZZ, 2) / 100.0f, (int)fx_value(FX_ECHO), fx_value(FX_SPEW) / 100.0f,
                       fx_now(FX_RING, 3), (int)fx_value(FX_SWEEP), Q.next_sample, seq_step_samples());
+    {   /* bank B: its values as the knob or the lane sets them */
+        static float vb[ENG_NFXB] PL_POOL;
+        int k;
+        for (k = 0; k < ENG_NFXB; k++) vb[k] = fx_value(FX_GRAIN + k);
+        eng_set_fx_b(vb);
+    }
 }

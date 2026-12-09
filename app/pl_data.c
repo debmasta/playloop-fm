@@ -108,6 +108,12 @@ static const float L_REV[] = {1, 2, 4, 8, 16};
 static const float L_ECHO[] = {1, 2, 3, 4, 6};
 static const float L_SWEEP[] = {32, 16, 8, 4, 2};
 static const char *const T_SWEEP[] = {"2 bar", "1 bar", "1/2", "1/4", "1/8"};
+static const float L_GATE[] = {2, 1, 0.5f, 0.6666667f};          /* sixteenths a cycle */
+static const char *const T_GATE[] = {"1/8", "1/16", "1/32", "1/16T"};
+static const float L_ORBE[] = {36, 39, 41, 43, 46, 48, 51, 53, 55, 58, 60};   /* C minor pentatonic, MIDI notes */
+static const char *const T_ORBE[] = {"C2", "D#2", "F2", "G2", "A#2", "C3", "D#3", "F3", "G3", "A#3", "C4"};
+static const float L_PAN[] = {32, 16, 8, 4, 2};
+static const char *const T_PAN[] = {"2 bar", "1 bar", "1/2", "1/4", "1/8"};
 const fxdef_t FXDEF[NFX] = {
     /* name     label      kind lo   hi    list    n  txt      unit     bi sg d1  def  engine */
     {"REPEAT", "length",  0, 0, 0, L_REP, 6, 0, "/16", 0, 0, 0, 2, 0},
@@ -126,4 +132,21 @@ const fxdef_t FXDEF[NFX] = {
     {"FM", "amount",      1, 2, 100, 0, 0, 0, "%", 0, 0, 0, 25, 0},
     {"PITCH", "shift",    1, -24, 24, 0, 0, 0, "st", 0, 1, 0, 12, 0},
     {"MORPH", "depth",    1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 100, 0},
+    /* bank B (PlayLoop FM BT) */
+    {"GRAIN", "size",     2, 15, 250, 0, 0, 0, "ms", 0, 0, 0, 60, FXE_GRAIN},
+    {"GATE", "rate",      0, 0, 0, L_GATE, 4, T_GATE, "", 0, 0, 0, 1, FXE_GATE},
+    {"PUMP", "depth",     1, 10, 100, 0, 0, 0, "%", 0, 0, 0, 70, FXE_PUMP},
+    {"ORBE", "note",      0, 0, 0, L_ORBE, 11, T_ORBE, "", 0, 0, 0, 48, FXE_ORBE},
+    {"RUSH", "spin-up",   1, 0.1f, 2.0f, 0, 0, 0, "s", 0, 0, 1, 0.6f, FXE_RUSH},
+    {"S950", "rate",      2, 5, 26, 0, 0, 0, "khz", 0, 0, 0, 10, FXE_S950},
+    {"AGE", "wear",       1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 50, FXE_AGE},
+    {"SCATTER", "chaos",  1, 10, 100, 0, 0, 0, "%", 0, 0, 0, 60, FXE_SCATTER},
+    {"SUB", "level",      1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 70, FXE_SUB},
+    {"PAN", "rate",       0, 0, 0, L_PAN, 5, T_PAN, "", 0, 0, 0, 8, FXE_PAN},
+    {"WIDE", "width",     1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 80, FXE_WIDE},
+    {"PHASER", "rate",    2, 0.1f, 4.0f, 0, 0, 0, "hz", 0, 0, 1, 0.5f, FXE_PHASER},
+    {"CHORUS", "depth",   1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 60, FXE_CHORUS},
+    {"COMB", "feedback",  1, 0, 95, 0, 0, 0, "%", 0, 0, 0, 70, FXE_COMB},
+    {"SPACE", "size",     1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 50, FXE_SPACE},
+    {"DUB", "feedback",   1, 30, 95, 0, 0, 0, "%", 0, 0, 0, 70, FXE_DUB},
 };

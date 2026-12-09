@@ -491,6 +491,8 @@ static float ec_lp;
 #define EC_SCALE 8000.0f
 static uint32_t ec_d PL_POOL, ec_o PL_POOL;          /* the delay now, and the one fading out */
 static float ec_x PL_POOL;                           /* the fade: 0..1 (1: none) */
+static float ec_dub PL_POOL, ec_hp PL_POOL;          /* DUB (bank B): how much, its low cut */
+static volatile float fb_v[16] PL_POOL;
 #define EC_RD(w, dd) ((float)ec_buf[(w) >= (dd) ? (w) - (dd) : (w) + ECN - (dd)] * (1.0f / EC_SCALE))
 
 /* ---- spew (1.1, in the spirit of Dedalus): a short feedback delay at half rate, 16 bit, with a dark
@@ -550,6 +552,8 @@ static float rv_ap1[AP1], rv_ap2[AP2];
 static int rv_p1, rv_p2;
 static float rv_sm, rv_hp, rv_hpx, rv_acc, rv_l0, rv_r0, rv_l1, rv_r1, rv_decay_for = -1.0f;
 static int rv_tick;
+static uint32_t sp_tail PL_POOL;                   /* SPACE (bank B): its tail still ringing */
+static float sp_amt PL_POOL, sp_dec PL_POOL, sp_in PL_POOL;
 
 static void rv_set_decay(float amt)                /* RT60 0.4 .. 3.4 s with the amount */
 {
@@ -694,6 +698,366 @@ static void svf_high(float *x, int n, float *s1, float *s2, float a1, float a2, 
         x[i] = in - k * v1 - v2;
     }
     *s1 = c1; *s2 = c2;
+}
+
+/* ------------------------------------------------------------ bank B (PlayLoop FM BT)
+ * Sixteen more punch-ins on the mix, after the capture (so the ones that read it hear the mix as the bank A
+ * effects left it): GRAIN, SCATTER, RUSH, AGE and CHORUS read the capture; ORBE and COMB have small lines of
+ * their own; SPACE and DUB push the reverb and the echo (above). Each fades in and out over a few ms.
+ * All state in the pool (RAM is short). */
+/* fb_v: the values, as fx_value (ms, list values, %, Hz..): with the echo's state above */
+static float fb_m[ENG_NFXB] PL_POOL;                    /* each one's mix now, 0..1 */
+static uint32_t fb_rng PL_POOL;
+static inline float fb_rand(void)                       /* 0..1 */
+{
+    uint32_t x = fb_rng ? fb_rng : 0x2545F491u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    fb_rng = x;
+    return (float)(x >> 8) * (1.0f / 16777216.0f);
+}
+static inline float cap_lin(uint32_t i0, int side, float lag)   /* lag behind capture index i0, linear */
+{
+    uint32_t w = pl_f2u(lag);
+    float f = lag - (float)w, a = cap_at(i0 - w, side), b = cap_at(i0 - w - 1u, side);
+    return (a + (b - a) * f) * (1.0f / CAPS);
+}
+/* GRAIN: three grains at a time out of the moment it was pressed */
+typedef struct { float pos, rate, len, t, pl, pr; } grain_t;
+static grain_t gr_v[3] PL_POOL;
+static uint32_t gr_anchor PL_POOL, gr_win PL_POOL;
+static int gr_on PL_POOL;
+/* SCATTER: the 16th now plays one of the last ones, maybe backwards */
+static float sc_t PL_POOL, sc_len PL_POOL;
+static uint32_t sc_src PL_POOL;
+static int sc_rev PL_POOL, sc_live PL_POOL, sc_on PL_POOL;
+/* RUSH: the platter starting */
+static float ru_lag PL_POOL, ru_el PL_POOL;
+static int ru_on PL_POOL;
+/* AGE, CHORUS: slow pointers */
+static float ag_w PL_POOL, ag_f PL_POOL, ag_l PL_POOL, ag_r PL_POOL, ch_p PL_POOL;
+/* S950 */
+static float s9_acc PL_POOL, s9_l PL_POOL, s9_r PL_POOL, s9_a[4] PL_POOL;
+/* SUB */
+static float sb_lp PL_POOL, sb_env PL_POOL, sb_sq PL_POOL, sb_f1 PL_POOL, sb_f2 PL_POOL;
+static int sb_hi PL_POOL;
+/* ORBE and COMB: their own lines */
+#define OBN 768                                         /* C2 needs 678 */
+static int16_t ob_buf[OBN] PL_POOL;
+static uint32_t ob_w PL_POOL;
+static float ob_lp PL_POOL, ob_d PL_POOL;
+#define CBN 256                                         /* up to 5.8 ms */
+static int16_t cb_buf[CBN] PL_POOL;
+static uint32_t cb_w PL_POOL;
+/* PHASER */
+static float ph_s[2][4] PL_POOL, ph_fb[2] PL_POOL, ph_p PL_POOL;
+/* GATE, PUMP */
+static float ga_g PL_POOL, pu_g PL_POOL;
+
+static void fxb_block(float *L, float *R, int n, int mask, float step)
+{
+    uint32_t bm = ((uint32_t)mask >> 10) & 0xFFFFu, ce = cap_w;   /* ce: one past the newest captured */
+    float m0[ENG_NFXB], dm[ENG_NFXB], inv = 1.0f / (float)n;
+    int k, i, any = 0;
+    for (k = 0; k < ENG_NFXB; k++) {                    /* each mix: a quarter of the way each block (~6 ms) */
+        float tg = (bm >> k) & 1u ? 1.0f : 0.0f, m = fb_m[k], m1 = m + (tg - m) * 0.25f;
+        if (tg == 0.0f && m1 < 0.002f) m1 = 0.0f;
+        if (tg > 0.0f && m1 > 0.998f) m1 = 1.0f;
+        m0[k] = m; dm[k] = (m1 - m) * inv; fb_m[k] = m1;
+        if (m > 0.0f || m1 > 0.0f) any = 1;
+    }
+    if (!any) { gr_on = sc_on = ru_on = 0; return; }
+
+    /* ---- GRAIN: the moment it was pressed, as a cloud */
+    if (m0[0] > 0.0f || dm[0] > 0.0f) {
+        float glen = pl_clampf(fb_v[0], 10.0f, 400.0f) * SR * 0.001f;
+        if (!gr_on) {                                   /* pressed: the last up to 0.4 s are the source */
+            gr_on = 1;
+            gr_anchor = ce;
+            gr_win = cap_count < (uint32_t)(SR * 0.4f) ? cap_count : (uint32_t)(SR * 0.4f);
+            for (k = 0; k < 3; k++) { gr_v[k].len = glen; gr_v[k].t = glen * (float)k / 3.0f; gr_v[k].pos = 0.0f; gr_v[k].rate = 1.0f; gr_v[k].pl = gr_v[k].pr = 0.7f; }
+        }
+        if (ce - gr_anchor > PL_CAPN - gr_win - 4096u)  /* held long: the source drifts on, ahead of the writer */
+            gr_anchor = ce - (PL_CAPN - gr_win - 4096u);
+        for (i = 0; i < n; i++) {
+            float sl = 0.0f, sr = 0.0f, m = m0[0] + dm[0] * (float)i;
+            for (k = 0; k < 3; k++) {
+                grain_t *g = &gr_v[k];
+                float u, w;
+                uint32_t at;
+                if (g->t >= g->len) {                   /* a new grain: somewhere in the source, a pitch, a side */
+                    float r = fb_rand(), p = fb_rand();
+                    g->t = 0.0f; g->len = glen * (0.7f + 0.6f * fb_rand());
+                    g->rate = r < 0.7f ? 1.0f : r < 0.85f ? 2.0f : 0.5f;
+                    g->pos = (float)gr_win * fb_rand();
+                    if (g->pos + g->len * g->rate > (float)gr_win) g->pos = (float)gr_win - g->len * g->rate;
+                    if (g->pos < 0.0f) g->pos = 0.0f;
+                    g->pl = 0.45f + 0.5f * p; g->pr = 0.95f - 0.5f * p;
+                }
+                u = g->t / g->len; w = 4.0f * u * (1.0f - u);
+                at = gr_anchor - gr_win + pl_f2u(g->pos + g->t * g->rate);
+                if (gr_win > 64u) {
+                    sl += cap_at(at, 0) * w * g->pl;
+                    sr += cap_at(at, 1) * w * g->pr;
+                }
+                g->t += 1.0f;
+            }
+            sl *= 0.8f / CAPS; sr *= 0.8f / CAPS;
+            L[i] += (sl - L[i]) * m;
+            R[i] += (sr - R[i]) * m;
+        }
+    } else gr_on = 0;
+
+    /* ---- SCATTER: each 16th, maybe one of the last ones (backwards a quarter of the time) */
+    if (m0[7] > 0.0f || dm[7] > 0.0f) {
+        float chaos = pl_clampf(fb_v[7], 0.0f, 100.0f) * 0.01f, st = step < 1000.0f ? 1000.0f : step;
+        if (!sc_on) { sc_on = 1; sc_len = st; sc_t = grid_phase(st) * st; sc_live = 1; }
+        for (i = 0; i < n; i++) {
+            float m = m0[7] + dm[7] * (float)i, e, t, xl, xr;
+            if (sc_t >= sc_len) {                        /* a new 16th */
+                uint32_t nb = (uint32_t)((float)cap_count / st);
+                sc_t -= sc_len; sc_len = st;
+                sc_live = !(fb_rand() < chaos && nb >= 2u);
+                if (!sc_live) {
+                    uint32_t back = 1u + (uint32_t)(fb_rand() * (float)((nb > 8u ? 8u : nb) - 1u));
+                    sc_src = ce - (uint32_t)n + (uint32_t)i - pl_f2u((float)back * st) - 1u;
+                    sc_rev = fb_rand() < 0.25f;
+                }
+            }
+            t = sc_t; sc_t += 1.0f;
+            if (sc_live) continue;
+            e = t < 88.0f ? t * (1.0f / 88.0f) : 1.0f;
+            if (sc_len - t < 88.0f) e = (sc_len - t) * (1.0f / 88.0f);
+            {
+                uint32_t at = sc_src + (sc_rev ? pl_f2u(sc_len - t) : pl_f2u(t));
+                xl = cap_at(at, 0) * (1.0f / CAPS) * e;
+                xr = cap_at(at, 1) * (1.0f / CAPS) * e;
+            }
+            L[i] += (xl - L[i]) * m;
+            R[i] += (xr - R[i]) * m;
+        }
+    } else sc_on = 0;
+
+    /* ---- RUSH: tape starting, slow to full speed, then on at the speed (behind by what it lost) */
+    if (m0[4] > 0.0f || dm[4] > 0.0f) {
+        float tl = pl_clampf(fb_v[4], 0.05f, 2.0f) * SR, invl = 1.0f / tl;
+        if (!ru_on) { ru_on = 1; ru_lag = 0.0f; ru_el = 0.0f; }
+        for (i = 0; i < n; i++) {
+            uint32_t cw = ce - (uint32_t)n + (uint32_t)i + 1u;
+            float m = m0[4] + dm[4] * (float)i, rate = ru_el * invl, g;
+            if (rate > 1.0f) rate = 1.0f;
+            ru_lag += 1.0f - rate;
+            ru_el += 1.0f;
+            if (ru_lag > (float)(PL_CAPN - 8)) ru_lag = (float)(PL_CAPN - 8);
+            g = rate * 4.0f; if (g > 1.0f) g = 1.0f;
+            if (ru_lag + 4.0f >= pl_u2f(cap_count)) g = 0.0f;
+            L[i] += (cap_read_back(cw, 0, ru_lag) * g - L[i]) * m;
+            R[i] += (cap_read_back(cw, 1, ru_lag) * g - R[i]) * m;
+        }
+    } else ru_on = 0;
+
+    /* ---- AGE: wow, flutter, the top end going, a little hiss */
+    if (m0[6] > 0.0f || dm[6] > 0.0f) {
+        float wear = pl_clampf(fb_v[6], 0.0f, 100.0f) * 0.01f;
+        float a = 1.0f - pl_exp2f(-PL_TWO_PI * (14000.0f - 11000.0f * wear) * INV_SR * 1.4427f);
+        float dw = 0.55f * INV_SR, df = 6.5f * INV_SR;
+        for (i = 0; i < n; i++) {
+            uint32_t i0 = ce - (uint32_t)n + (uint32_t)i;
+            float m = m0[6] + dm[6] * (float)i, lag, xl, xr, hs;
+            ag_w += dw; if (ag_w >= 1.0f) ag_w -= 1.0f;
+            ag_f += df; if (ag_f >= 1.0f) ag_f -= 1.0f;
+            lag = 260.0f + wear * (180.0f * pl_fsin01(ag_w) + 22.0f * pl_fsin01(ag_f));
+            if (lag + 2.0f >= pl_u2f(cap_count)) continue;
+            xl = cap_lin(i0, 0, lag); xr = cap_lin(i0, 1, lag);
+            ag_l += a * (xl - ag_l); ag_r += a * (xr - ag_r);
+            hs = (fb_rand() - 0.5f) * 0.012f * wear;
+            L[i] += (pl_ftanh((ag_l + hs) * (1.0f + wear)) / (1.0f + 0.3f * wear) - L[i]) * m;
+            R[i] += (pl_ftanh((ag_r + hs) * (1.0f + wear)) / (1.0f + 0.3f * wear) - R[i]) * m;
+        }
+    }
+
+    /* ---- CHORUS: one voice each side, a slow pointer apart */
+    if (m0[12] > 0.0f || dm[12] > 0.0f) {
+        float d = pl_clampf(fb_v[12], 0.0f, 100.0f) * 0.01f, dp = 0.7f * INV_SR;
+        for (i = 0; i < n; i++) {
+            uint32_t i0 = ce - (uint32_t)n + (uint32_t)i;
+            float m = m0[12] + dm[12] * (float)i, ll = 440.0f + d * 260.0f * pl_fsin01(ch_p);
+            float lr = 440.0f + d * 260.0f * pl_fsin01(pl_wrap01(ch_p + 0.33f)), wet = 0.45f + 0.25f * d;
+            ch_p += dp; if (ch_p >= 1.0f) ch_p -= 1.0f;
+            if (720.0f >= pl_u2f(cap_count)) continue;
+            L[i] += (cap_lin(i0, 0, ll) * wet - L[i] * (wet * 0.6f)) * m;
+            R[i] += (cap_lin(i0, 1, lr) * wet - R[i] * (wet * 0.6f)) * m;
+        }
+    }
+
+    /* ---- S950: held at a low rate, 12 bit, two poles of low pass */
+    if (m0[5] > 0.0f || dm[5] > 0.0f) {
+        float khz = pl_clampf(fb_v[5], 4.0f, 30.0f), inc = khz * 1000.0f * INV_SR;
+        float a = pl_clampf(PL_TWO_PI * khz * 420.0f * INV_SR, 0.01f, 1.0f);
+        for (i = 0; i < n; i++) {
+            float m = m0[5] + dm[5] * (float)i;
+            s9_acc += inc;
+            if (s9_acc >= 1.0f) {
+                s9_acc -= 1.0f;
+                s9_l = pl_floorf(pl_ftanh(L[i] * 1.2f) * 2048.0f) * (1.0f / 2048.0f);
+                s9_r = pl_floorf(pl_ftanh(R[i] * 1.2f) * 2048.0f) * (1.0f / 2048.0f);
+            }
+            s9_a[0] += a * (s9_l - s9_a[0]); s9_a[1] += a * (s9_a[0] - s9_a[1]);
+            s9_a[2] += a * (s9_r - s9_a[2]); s9_a[3] += a * (s9_a[2] - s9_a[3]);
+            L[i] += (s9_a[1] - L[i]) * m;
+            R[i] += (s9_a[3] - R[i]) * m;
+        }
+    }
+
+    /* ---- SUB: an octave under the low end (a flip-flop on its zero crossings, rounded, following its level) */
+    if (m0[8] > 0.0f || dm[8] > 0.0f) {
+        float lvl = pl_clampf(fb_v[8], 0.0f, 100.0f) * 0.016f;
+        const float al = 0.02f * 44100.0f * INV_SR, as = 0.012f * 44100.0f * INV_SR;
+        for (i = 0; i < n; i++) {
+            float m = m0[8] + dm[8] * (float)i, x = (L[i] + R[i]) * 0.5f, ax, o;
+            sb_lp += al * (x - sb_lp);
+            if (!sb_hi && sb_lp > 0.004f) { sb_hi = 1; sb_sq = -sb_sq; if (sb_sq == 0.0f) sb_sq = 1.0f; }
+            else if (sb_hi && sb_lp < -0.004f) sb_hi = 0;
+            ax = pl_absf(sb_lp);
+            sb_env += (ax > sb_env ? 0.01f : 0.0006f) * (ax - sb_env);
+            sb_f1 += as * (sb_sq - sb_f1); sb_f2 += as * (sb_f1 - sb_f2);
+            o = sb_f2 * sb_env * lvl * m;
+            L[i] += o; R[i] += o;
+        }
+    }
+
+    /* ---- ORBE: a resonator tuned to a note (its own line, a damped loop, held under 1) */
+    if (m0[3] > 0.0f || dm[3] > 0.0f || ob_d > 0.0f) {
+        float hz = 440.0f * pl_exp2f((pl_clampf(fb_v[3], 24.0f, 84.0f) - 69.0f) * (1.0f / 12.0f));
+        float d = pl_clampf(SR / hz, 2.0f, (float)(OBN - 2)), on = m0[3] + dm[3] * (float)n > 0.0f ? 1.0f : 0.0f, pk = 0.0f;
+        for (i = 0; i < n; i++) {
+            float m = m0[3] + dm[3] * (float)i, in = (L[i] + R[i]) * 0.4f * m, y, w;
+            uint32_t wd = pl_f2u(d);
+            float f = d - (float)wd;
+            float a = (float)ob_buf[(ob_w - wd) % OBN], b = (float)ob_buf[(ob_w - wd - 1u) % OBN];
+            y = (a + (b - a) * f) * (1.0f / 8000.0f);
+            ob_lp += 0.45f * (y - ob_lp);
+            w = in + ob_lp * 0.965f;
+            w = w > 1.5f ? 1.5f : w < -1.5f ? -1.5f : w;
+            w -= w * w * w * (4.0f / 27.0f);
+            ob_buf[ob_w % OBN] = (int16_t)(w * 8000.0f);
+            ob_w++;
+            L[i] = L[i] * (1.0f - 0.2f * m) + y * 1.6f;
+            R[i] = R[i] * (1.0f - 0.2f * m) + y * 1.6f;
+            if (pl_absf(y) > pk) pk = pl_absf(y);
+        }
+        ob_d = (on > 0.0f || pk > 0.0005f) ? 1.0f : 0.0f;   /* (rings out, then sleeps) */
+        if (ob_d == 0.0f) { pl_memset(ob_buf, 0, sizeof ob_buf); ob_lp = 0.0f; }
+    }
+
+    /* ---- COMB: a flanger with feedback, swept over two bars */
+    if (m0[13] > 0.0f || dm[13] > 0.0f) {
+        float fb = pl_clampf(fb_v[13], 0.0f, 95.0f) * 0.01f, st = step < 1000.0f ? 1000.0f : step;
+        float ph = grid_phase(st * 32.0f), dph = 1.0f / (st * 32.0f);
+        for (i = 0; i < n; i++) {
+            float m = m0[13] + dm[13] * (float)i, d = (0.3f + 4.6f * (0.5f - 0.5f * pl_fsin01(pl_wrap01(ph)))) * SR * 0.001f;
+            uint32_t wd = pl_f2u(d);
+            float f = d - (float)wd, a = (float)cb_buf[(cb_w - wd) % CBN], b = (float)cb_buf[(cb_w - wd - 1u) % CBN], y, w;
+            ph += dph;
+            y = (a + (b - a) * f) * (1.0f / 8000.0f);
+            w = (L[i] + R[i]) * 0.5f + y * fb;
+            w = w > 1.5f ? 1.5f : w < -1.5f ? -1.5f : w;
+            cb_buf[cb_w % CBN] = (int16_t)(w * 8000.0f);
+            cb_w++;
+            L[i] += (y * 0.75f - L[i] * 0.25f) * m;
+            R[i] += (y * 0.75f - R[i] * 0.25f) * m;
+        }
+    }
+
+    /* ---- PHASER: four allpasses a side, swept */
+    if (m0[11] > 0.0f || dm[11] > 0.0f) {
+        float rate = pl_clampf(fb_v[11], 0.05f, 8.0f), c[2];
+        int sd;
+        ph_p += rate * (float)n * INV_SR; if (ph_p >= 1.0f) ph_p -= 1.0f;
+        for (sd = 0; sd < 2; sd++) {
+            float sw = 0.5f + 0.5f * pl_fsin01(pl_wrap01(ph_p + 0.25f * (float)sd));
+            float fc = 250.0f * pl_exp2f(sw * 3.3f), t = pl_tanf(PL_PI * fc * INV_SR);
+            c[sd] = (1.0f - t) / (1.0f + t);
+        }
+        for (i = 0; i < n; i++) {
+            float m = m0[11] + dm[11] * (float)i;
+            for (sd = 0; sd < 2; sd++) {
+                float *x = sd ? &R[i] : &L[i], v = *x + ph_fb[sd] * 0.55f, *s = ph_s[sd];
+                int j;
+                for (j = 0; j < 4; j++) {               /* y = -c v + s; s = v + c y */
+                    float y = -c[sd] * v + s[j];
+                    s[j] = v + c[sd] * y;
+                    v = y;
+                }
+                ph_fb[sd] = v;
+                *x += (0.55f * (*x + v) - *x) * m;
+            }
+        }
+    }
+
+    /* ---- GATE: open and shut on the grid */
+    if (m0[1] > 0.0f || dm[1] > 0.0f) {
+        float len = pl_clampf(fb_v[1], 0.25f, 4.0f) * (step < 1000.0f ? 1000.0f : step);
+        float ph = grid_phase(len), dph = 1.0f / len, g = ga_g;
+        const float kg = 0.02f * 44100.0f * INV_SR;
+        for (i = 0; i < n; i++) {
+            float m = m0[1] + dm[1] * (float)i, tg = pl_wrap01(ph) < 0.5f ? 1.0f : 0.0f, v;
+            ph += dph;
+            g += (tg - g) * kg;
+            v = 1.0f - m * (1.0f - g);
+            L[i] *= v; R[i] *= v;
+        }
+        ga_g = g;
+    }
+
+    /* ---- PUMP: down on every beat, swelling back */
+    if (m0[2] > 0.0f || dm[2] > 0.0f) {
+        float len = 4.0f * (step < 1000.0f ? 1000.0f : step), dep = pl_clampf(fb_v[2], 0.0f, 100.0f) * 0.01f;
+        float ph = grid_phase(len), dph = 1.0f / len, g = pu_g;
+        const float kg = 0.05f * 44100.0f * INV_SR;
+        for (i = 0; i < n; i++) {
+            float m = m0[2] + dm[2] * (float)i, u = pl_wrap01(ph), e, tg, v;
+            ph += dph;
+            e = u < 0.03f ? u * (1.0f / 0.03f) : (1.0f - u) * (1.0f / 0.97f);   /* the hit through, then down */
+            if (u >= 0.03f) e *= e;
+            tg = 1.0f - dep * e;
+            g += (tg - g) * kg;
+            v = 1.0f - m * (1.0f - g);
+            L[i] *= v; R[i] *= v;
+        }
+        pu_g = g;
+    }
+
+    /* ---- PAN: left, right, on the grid */
+    if (m0[9] > 0.0f || dm[9] > 0.0f) {
+        float len = pl_clampf(fb_v[9], 1.0f, 64.0f) * (step < 1000.0f ? 1000.0f : step);
+        float ph = grid_phase(len), dph = 1.0f / len;
+        for (i = 0; i < n; i++) {
+            float m = m0[9] + dm[9] * (float)i, p = pl_fsin01(pl_wrap01(ph));
+            ph += dph;
+            L[i] *= 1.0f - m * 0.9f * (p > 0.0f ? p : 0.0f);
+            R[i] *= 1.0f - m * 0.9f * (p < 0.0f ? -p : 0.0f);
+        }
+    }
+
+    /* ---- WIDE: the sides up, a little delayed middle into them (mono gets wide too) */
+    if (m0[10] > 0.0f || dm[10] > 0.0f) {
+        float w = pl_clampf(fb_v[10], 0.0f, 100.0f) * 0.01f;
+        for (i = 0; i < n; i++) {
+            uint32_t i0 = ce - (uint32_t)n + (uint32_t)i;
+            float m = m0[10] + dm[10] * (float)i, mid = (L[i] + R[i]) * 0.5f, sd = (L[i] - R[i]) * 0.5f, hz = 0.0f;
+            if (cap_count > 600u) hz = (cap_at(i0 - 441u, 0) + cap_at(i0 - 441u, 1)) * (0.5f / CAPS);
+            sd = sd * (1.0f + 2.0f * w) + hz * 0.5f * w;
+            mid *= 1.0f - 0.15f * w;
+            L[i] += (mid + sd - L[i]) * m;
+            R[i] += (mid - sd - R[i]) * m;
+        }
+    }
+}
+
+void eng_set_fx_b(const float *v)
+{
+    int k;
+    for (k = 0; k < ENG_NFXB; k++) fb_v[k] = v[k];
 }
 
 static void render_block(float *outl, float *outr, int n)
@@ -884,9 +1248,11 @@ static void render_block(float *outl, float *outr, int n)
         svf_high(R, n, &fic1r, &fic2r, fa1, fa2, fa3, fk);
     }
 
-    if ((mask & FXE_ECHO) || ec_quiet < ECN) {     /* echo: ping-pong, rings out on its own */
-        int send = (mask & FXE_ECHO) != 0;
-        int ediv = fx_echo_div < 1 ? 1 : fx_echo_div;
+    if ((mask & (FXE_ECHO | FXE_DUB)) || ec_quiet < ECN) {   /* echo: ping-pong, rings out on its own */
+        int send = (mask & (FXE_ECHO | FXE_DUB)) != 0;
+        int ediv = !(mask & FXE_ECHO) && (mask & FXE_DUB) ? 3 : fx_echo_div < 1 ? 1 : fx_echo_div;
+        float dub = ec_dub, dtg = (mask & FXE_DUB) ? 1.0f : 0.0f, dfb = pl_clampf(fb_v[15], 0.0f, 100.0f) * 0.01f;
+        float hpz = ec_hp;
         uint32_t tgt = pl_f2u((float)ediv * step), w = ec_w;
         float lp = ec_lp, pk = 0.0f, sg = send ? 0.5f : 0.0f, x = ec_x;
         if (tgt > ECN - 2u) tgt = ECN - 2u;
@@ -914,7 +1280,14 @@ static void render_block(float *outl, float *outr, int n)
                 fb = ofb + (fb - ofb) * x;
                 x += 1.0f / 1024.0f;
             }
-            lp += 0.4f * (fb - lp);
+            if (dub > 0.0f) {                      /* DUB (bank B): more feedback, darker, the lows kept out */
+                fb += (yd * dfb * 1.05f - fb) * dub;
+                lp += (0.4f - 0.28f * dub) * (fb - lp);
+                hpz += 0.02f * (lp - hpz);
+                lp -= hpz * 0.5f * dub;
+            } else lp += 0.4f * (fb - lp);
+            dub += ((i & 7) == 0) ? (dtg - dub) * (dtg > dub ? 0.02f : 0.002f) : 0.0f;
+            if (dub < 0.0005f && dtg == 0.0f) dub = 0.0f;
             wv = (L[i] + R[i]) * sg + lp;
             q = wv * EC_SCALE;
             q = q > 32767.0f ? 32767.0f : (q < -32767.0f ? -32767.0f : q);
@@ -924,7 +1297,7 @@ static void render_block(float *outl, float *outr, int n)
             L[i] += yd * 0.7f;
             R[i] += yr * 0.7f;
         }
-        ec_w = w; ec_lp = lp; ec_x = x > 1.0f ? 1.0f : x;
+        ec_w = w; ec_lp = lp; ec_x = x > 1.0f ? 1.0f : x; ec_dub = dub; ec_hp = hpz;
         if (pk < 0.0002f && !send) ec_quiet += (uint32_t)n; else ec_quiet = 0;
         if (ec_quiet >= ECN) { pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = 0.0f; }
     }
@@ -993,11 +1366,19 @@ static void render_block(float *outl, float *outr, int n)
         }
     }
 
+    {   /* SPACE (bank B): the reverb on the whole bus, a small room; let go, its tail rings out */
+        float sz = pl_clampf(fb_v[14], 0.0f, 100.0f) * 0.01f;
+        if (mask & FXE_SPACE) { sp_tail = (uint32_t)(SR * 0.9f); sp_amt = 0.5f + 0.5f * sz; sp_dec = 0.12f + 0.4f * sz; }
+        else if (sp_tail > (uint32_t)n) sp_tail -= (uint32_t)n;
+        else sp_tail = 0;
+        sp_in += (((mask & FXE_SPACE) ? 1.0f : 0.0f) - sp_in) * 0.2f;
+        if (sp_tail && sp_amt > vamt) vamt = sp_amt;
+    }
     if (vamt > 0.0f || rv_sm > 0.0005f) {          /* reverb: FDN at half rate, stereo */
         float sm = rv_sm, acc = rv_acc, l0 = rv_l0, r0 = rv_r0, l1 = rv_l1, r1 = rv_r1;
         float hp = rv_hp, hpx = rv_hpx, wet;
-        int ph = rv_tick;
-        int sends = (tk_send[0] & tk_send[1] & tk_send[2] & tk_send[3]) != 255;
+        int ph = rv_tick, spc = sp_tail != 0;
+        int sends = !spc && (tk_send[0] & tk_send[1] & tk_send[2] & tk_send[3]) != 255;
         if (sm == 0.0f) {                          /* from silence: no frozen old tail */
             pl_memset(rv_line, 0, sizeof rv_line);
             pl_memset(rv_ap1, 0, sizeof rv_ap1);
@@ -1005,10 +1386,10 @@ static void render_block(float *outl, float *outr, int n)
             pl_memset(rv_lp, 0, sizeof rv_lp);
             l0 = r0 = l1 = r1 = acc = hp = hpx = 0.0f;
         }
-        if (pl_absf(rv_decay_for - vamt) > 0.01f) rv_set_decay(vamt);
+        if (pl_absf(rv_decay_for - (spc ? sp_dec : vamt)) > 0.01f) rv_set_decay(spc ? sp_dec : vamt);
         wet = 0.9f;
         for (i = 0; i < n; i++) {
-            acc += sends ? vk[i] : L[i] + R[i];   /* all sends full: the bus as before (with its effects) */
+            acc += sends ? vk[i] : (L[i] + R[i]) * (spc ? sp_in + (mx_verb > 0.0f ? 1.0f - sp_in : 0.0f) : 1.0f);   /* all sends full: the bus as before (with its effects) */
             if (++ph >= 2) {                       /* everything slow runs here, at SR / 2 */
                 float in, x, d[RV_N], s, y[RV_N];
                 int j;
@@ -1054,7 +1435,8 @@ static void render_block(float *outl, float *outr, int n)
 
     {   /* capture the mix for tape stop and reverse, only while they may be asked for */
         uint32_t cw0 = cap_w;
-        int capnow = cap_on || (mask & (FXE_TAPE | FXE_REV)) || fx_mix > 0.0f;
+        int capnow = 1;                            /* (PlayLoop FM BT: always, bank B reads it too) */
+        (void)cap_on;
         int want_tape = (mask & FXE_TAPE) != 0, want_rev = (mask & FXE_REV) != 0;
         float target;
         if (capnow) {
@@ -1119,6 +1501,8 @@ static void render_block(float *outl, float *outr, int n)
             fx_mix = mixv;
         }
     }
+
+    fxb_block(L, R, n, mask, step);                /* bank B (PlayLoop FM BT) */
 
     if (drv > 0.001f) {                            /* drive */
         float gi = (1.0f + drv * 7.0f) * 0.5f;

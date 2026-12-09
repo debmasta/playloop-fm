@@ -66,6 +66,13 @@ static void scene8(int fx, float b)
     float ph = pl_wrap01(b);
     int i, x, y;
     pl_memset(m8, 0, sizeof m8);
+    if (fx >= NFXA) {                                /* bank B: its 8 x 8 icon, pulsing on the beat */
+        const char *const *ic = ui_fx_icon(fx);
+        for (y = 0; y < 8; y++)
+            for (x = 0; x < 8; x++)
+                if (ic[y][x] == '#' && (ph < 0.75f || ((x + y) & 1))) dot(x, y);
+        return;
+    }
     switch (fx) {
     case 0:                                          /* REPEAT: bars stamped one after another */
         for (i = 0; i < 4; i++) {
@@ -228,8 +235,11 @@ static void compose(void)
         lp_want[pad(5, 8 - i)] = i == Q.cur ? TRACK_RGB[i] : dim(TRACK_RGB[i], 1, 8);
         lp_want[pad(6, 8 - i)] = CH[i].mute ? rgb(127, 0, 0) : rgb(6, 14, 6);
     }
-    for (i = 0; i < NFX; i++)                        /* the punch-ins: held white, playing back amber, else dim */
-        lp_want[pad(1 + i % 4, 4 - i / 4)] = Q.fx_live[i] ? WHITE : Q.fx_on[i] ? FX_RGB : dim(FX_RGB, 1, 7);
+    for (i = 0; i < NFXA; i++) {                     /* the punch-ins: held white, playing back amber, else dim
+                                                      * (the bank on the FM-1's screen) */
+        int k = i + 16 * U.fxb;
+        lp_want[pad(1 + i % 4, 4 - i / 4)] = Q.fx_live[k] ? WHITE : Q.fx_on[k] ? FX_RGB : dim(FX_RGB, 1, 7);
+    }
     {   /* a punch-in held (the one in focus, as on the screen): its scene over the 8 x 8, white; held pads amber */
         int fx = Q.focus_fx;
         if (fx < 0 || fx >= NFX || !Q.fx_live[fx]) for (fx = 0; fx < NFX && !Q.fx_live[fx]; fx++) {}
@@ -239,7 +249,7 @@ static void compose(void)
             scene8(fx, ui_fx_clock(fx));
             for (y = 0; y < 8; y++)
                 for (x = 0; x < 7; x++) lp_want[pad(x + 1, 8 - y)] = (m8[y] >> x) & 1u ? WHITE : 0u;
-            for (i = 0; i < NFX; i++) if (Q.fx_live[i]) lp_want[pad(1 + i % 4, 4 - i / 4)] = FX_RGB;
+            for (i = 0; i < NFX; i++) if (Q.fx_live[i]) lp_want[pad(1 + FXA(i) % 4, 4 - FXA(i) / 4)] = FX_RGB;
             {   /* column 8: the amount slider, lit up to the punch-in's amount, the touched pad white */
                 int top = -1, al = (int)(S.fxamt[fx] * 7.0f + 0.5f);
                 for (i = 0; i < 8; i++) if (lp_amt_held[i]) top = i;

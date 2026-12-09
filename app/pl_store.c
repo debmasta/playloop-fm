@@ -185,12 +185,25 @@ static void put_steps_fx(wbuf_t *w, const pattern_t *p)
                 for (k = 0; k < 6; k++) w8(w, o[k]);
             }
     }
-    for (s = 0; s < STEPS; s++) if (p->fx[s].mask) fm |= (uint16_t)(1u << s);
+    for (s = 0; s < STEPS; s++) if (p->fx[s].mask & 0xFFFFu) fm |= (uint16_t)(1u << s);
+    w16(w, fm);
+    for (s = 0; s < STEPS; s++) {                  /* bank A here (bank B: the 'B' part at the end) */
+        if (!(p->fx[s].mask & 0xFFFFu)) continue;
+        w16(w, (int)(p->fx[s].mask & 0xFFFFu));
+        for (k = 0; k < NFXA; k++) if ((p->fx[s].mask >> k) & 1u) w8(w, p->fx[s].amt[k]);
+    }
+}
+static void put_fx_b(wbuf_t *w, const pattern_t *p)   /* a pattern's bank B lane */
+{
+    int s, k;
+    uint16_t fm = 0;
+    for (s = 0; s < STEPS; s++) if (p->fx[s].mask >> 16) fm |= (uint16_t)(1u << s);
     w16(w, fm);
     for (s = 0; s < STEPS; s++) {
-        if (!p->fx[s].mask) continue;
-        w16(w, p->fx[s].mask);
-        for (k = 0; k < NFX; k++) if ((p->fx[s].mask >> k) & 1u) w8(w, p->fx[s].amt[k]);
+        uint32_t m = p->fx[s].mask >> 16;
+        if (!m) continue;
+        w16(w, (int)m);
+        for (k = 0; k < NFXA; k++) if ((m >> k) & 1u) w8(w, p->fx[s].amt[k]);
     }
 }
 
@@ -205,7 +218,7 @@ int store_song_encode(uint8_t *buf, int cap)
     w8(&w, S.swing);
     for (n = 0; n < SLOTS; n++) w8(&w, S.song[n]);
     for (n = 0; n < SLOTS; n++) w8(&w, S.rep[n]);
-    for (k = 0; k < NFX; k++) w8(&w, (int)(S.fxamt[k] * 255.0f + 0.5f));
+    for (k = 0; k < NFXA; k++) w8(&w, (int)(S.fxamt[k] * 255.0f + 0.5f));
     for (n = 0; n < SLOTS; n++) if (pattern_used(&S.pat[n])) used |= (uint16_t)(1u << n);
     /* the kits worth keeping: of the patterns in use and the one on screen, each distinct one once */
     for (n = 0; n < SLOTS; n++) {
@@ -254,6 +267,9 @@ int store_song_encode(uint8_t *buf, int cap)
     for (i = 0; i < NLFO; i++) {
         w8(&w, S.lfo[i].shape); w8(&w, S.lfo[i].rate); w8(&w, S.lfo[i].tgt); w8(&w, (uint8_t)S.lfo[i].dep);
     }
+    w8(&w, 'B');                                   /* PlayLoop FM BT: bank B's knobs and lanes (others stop before) */
+    for (k = NFXA; k < NFX; k++) w8(&w, (int)(S.fxamt[k] * 255.0f + 0.5f));
+    for (n = 0; n < SLOTS; n++) if ((used >> n) & 1u) put_fx_b(&w, &S.pat[n]);
     return w.bad ? -1 : w.n;
 }
 
@@ -292,7 +308,19 @@ static void get_steps_fx(rbuf_t *r, pattern_t *p, int v2)
     for (s = 0; s < STEPS; s++) {
         if (!((fm >> s) & 1u)) continue;
         p->fx[s].mask = (uint16_t)r16(r);
-        for (k = 0; k < NFX; k++) if ((p->fx[s].mask >> k) & 1u) p->fx[s].amt[k] = (uint8_t)r8(r);
+        for (k = 0; k < NFXA; k++) if ((p->fx[s].mask >> k) & 1u) p->fx[s].amt[k] = (uint8_t)r8(r);
+    }
+}
+static void get_fx_b(rbuf_t *r, pattern_t *p)
+{
+    int s, k;
+    uint16_t fm = (uint16_t)r16(r);
+    for (s = 0; s < STEPS; s++) {
+        uint32_t m;
+        if (!((fm >> s) & 1u)) continue;
+        m = (uint16_t)r16(r);
+        p->fx[s].mask |= m << 16;
+        for (k = 0; k < NFXA; k++) if ((m >> k) & 1u) p->fx[s].amt[k] = (uint8_t)r8(r);
     }
 }
 
@@ -322,7 +350,7 @@ int store_song_decode(const uint8_t *buf, int len)
     if (v2) S.swing = (uint8_t)pl_clampi(r8(&r), 50, 75);
     for (n = 0; n < SLOTS; n++) S.song[n] = (uint8_t)pl_clampi(r8(&r), 0, SLOTS);
     if (v2) for (n = 0; n < SLOTS; n++) S.rep[n] = (uint8_t)pl_clampi(r8(&r), 1, 8);
-    for (k = 0; k < NFX; k++) S.fxamt[k] = r8(&r) / 255.0f;
+    for (k = 0; k < NFXA; k++) S.fxamt[k] = r8(&r) / 255.0f;
     if (!v2) {                                     /* 1.0: one kit for the whole song, every pattern a copy */
         for (i = 0; i < NTRK; i++)
             for (s = 0; s < 4; s++) read_shape(&r, &S.shape[0][i][s]);
@@ -391,6 +419,11 @@ int store_song_decode(const uint8_t *buf, int len)
             S.lfo[i].tgt = (uint8_t)pl_clampi(r8(&r), 0, NLTGT - 1);
             S.lfo[i].dep = (int8_t)pl_clampi((int8_t)r8(&r), -100, 100);
             if (!lfo_tgt_ok(i, S.lfo[i].tgt)) S.lfo[i].tgt = LT_OFF;   /* (a mix effect on a track's own: not any more) */
+        }
+        if (!r.bad && r.at + 1 + (NFX - NFXA) <= len && buf[r.at] == 'B') {   /* bank B (else: its defaults) */
+            r.at++;
+            for (k = NFXA; k < NFX; k++) S.fxamt[k] = r8(&r) / 255.0f;
+            for (n = 0; n < SLOTS && !r.bad; n++) if ((used >> n) & 1u) get_fx_b(&r, &S.pat[n]);
         }
     }
     return r.bad ? -1 : 0;

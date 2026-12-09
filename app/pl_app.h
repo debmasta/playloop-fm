@@ -60,9 +60,16 @@ static inline int trk_note(const track_t *t) { return t->div == DIV_32 ? 32 : 16
 enum { FX_REP, FX_ROLL, FX_HALF, FX_SKIP,
        FX_REV, FX_TAPE, FX_ECHO, FX_SPEW,
        FX_FILTER, FX_SWEEP, FX_CRUSH, FX_FUZZ,
-       FX_RING, FX_FM, FX_PITCH, FX_MORPH, NFX };
+       FX_RING, FX_FM, FX_PITCH, FX_MORPH,
+       /* bank B (PlayLoop FM BT: FX again on the FX page), white keys in the same order */
+       FX_GRAIN, FX_GATE, FX_PUMP, FX_ORBE,
+       FX_RUSH, FX_S950, FX_AGE, FX_SCATTER,
+       FX_SUB, FX_PAN, FX_WIDE, FX_PHASER,
+       FX_CHORUS, FX_COMB, FX_SPACE, FX_DUB, NFX };
+#define NFXA 16                          /* bank A: PlayLoop's own (the LFOs, the Launchpad, the file's main part) */
+#define FXA(k) ((k) & 15)                /* a lane step keeps one amount a key: A and B on one key share it */
 
-typedef struct { uint16_t mask; uint8_t amt[NFX]; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
+typedef struct { uint32_t mask; uint8_t amt[NFXA]; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
 
 typedef struct {
     track_t t[NTRK];
@@ -87,13 +94,13 @@ typedef struct {
     const char *unit;                    /* after the number */
     uint8_t bi, sign, dec1;              /* filter: low/high; show the sign; one decimal */
     float def;
-    uint16_t eng;                        /* the engine's mask bit, 0 = the sequencer plays it */
+    uint32_t eng;                        /* the engine's mask bit, 0 = the sequencer plays it */
 } fxdef_t;
 extern const fxdef_t FXDEF[NFX];
 
 /* ------------------------------------------------------------ LFOs (1.5): one for all tracks, one per track */
 enum { LS_SINE, LS_TRI, LS_RAMP, LS_SQUARE, LS_SH, LS_DRIFT, LS_HIT, NLSHAPE };
-enum { LT_OFF, LT_LEVEL, LT_PITCH, LT_PAN, LT_DELAY, LT_DECAY, LT_TONE, LT_CHANCE, LT_FX, NLTGT = LT_FX + NFX };
+enum { LT_OFF, LT_LEVEL, LT_PITCH, LT_PAN, LT_DELAY, LT_DECAY, LT_TONE, LT_CHANCE, LT_FX, NLTGT = LT_FX + NFXA };
 #define NLFO (NTRK + 1)                  /* 0: all tracks; 1..4: K S H P */
 #define NLRATE 8                         /* 1/16 1/8 1/4 1/2 1 2 4 8 bars, always on the tempo */
 typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; dep -100..100 */
@@ -174,7 +181,7 @@ typedef struct {
     uint8_t fx_live[NFX];                /* held now */
     uint8_t fx_on[NFX];                  /* what the sequencer plays at this step */
     float fx_use[NFX];
-    uint16_t live_bits, shown_bits;
+    uint32_t live_bits, shown_bits;
     int focus_fx;                        /* the effect the knobs bend, -1 */
     int rec_arm, erasing;
     int lane_pop[STEPS];
@@ -223,7 +230,7 @@ float fx_value_of(int k, float a);
 int fx_list_index(int k, float a);
 void fx_text(int k, char *buf, int cap);
 int fx_bend(int k, float delta);         /* move an effect's macro; 1 = a list value changed */
-uint16_t fx_engine_mask(uint16_t bits);
+uint32_t fx_engine_mask(uint32_t bits);
 
 /* steps */
 step_t step_default(int ch);

@@ -391,6 +391,11 @@ int main(int argc, char **argv)
             printf("slot %d track %d: %s len=%d 1/%d\n", Q.cur_slot + 1, t, row, S.pat[Q.cur_slot].t[t].len, trk_note(&S.pat[Q.cur_slot].t[t]));
         }
         else if (!strcmp(cmd, "hitlog")) hit_log = atoi(a);
+        else if (!strcmp(cmd, "fxlane")) {      /* the current pattern's punch-in lane: each step's mask, hex */
+            int i2;
+            for (i2 = 0; i2 < STEPS; i2++) printf("%08x%c", S.pat[Q.cur_slot].fx[i2].mask, i2 == STEPS - 1 ? '\n' : ' ');
+            printf("fxamt B0 %.2f  lane amt0 %d\n", (double)S.fxamt[FX_GRAIN], S.pat[Q.cur_slot].fx[0].amt[0]);
+        }
         else if (!strcmp(cmd, "songtrip")) {     /* the song out to bytes and back in (what a save and a load do) */
             static uint8_t sb[1 << 17];
             int len = store_song_encode(sb, (int)sizeof sb), r = len > 0 ? store_song_decode(sb, len) : -2;

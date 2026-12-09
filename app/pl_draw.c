@@ -239,8 +239,11 @@ static void draw_ruler(int y)
     }
 }
 
-static const char *const FXNAME[16] = {"REPEAT", "ROLL", "HALF", "SKIP", "REVERSE", "TAPE", "ECHO", "SPEW",
-                                       "FILTER", "SWEEP", "CRUSH", "FUZZ", "RING", "FM", "PITCH", "MORPH"};
+static const char *const FXNAME[NFX] = {"REPEAT", "ROLL", "HALF", "SKIP", "REVERSE", "TAPE", "ECHO", "SPEW",
+                                       "FILTER", "SWEEP", "CRUSH", "FUZZ", "RING", "FM", "PITCH", "MORPH",
+                                       "GRAIN", "GATE", "PUMP", "ORBE", "RUSH", "S950", "AGE", "SCATTER",
+                                       "SUB", "PAN", "WIDE", "PHASER", "CHORUS", "COMB", "SPACE", "DUB"};
+const char *const *ui_fx_icon(int fx) { return FXIC[fx & 31]; }
 /* the LFOs (1.5) */
 static const char *const LSHAPE[NLSHAPE] = {"SINE", "TRI", "RAMP", "SQUARE", "S+H", "DRIFT", "PER HIT"};
 static const char *const LSHAPE_T[NLSHAPE] = {"Sine", "Triangle", "Ramp", "Square", "S+H", "Drift", "Per hit"};
@@ -641,7 +644,7 @@ static void draw_keystrip_at(int y, int rest)
         if (lv == LED_ON) g_fill(x + 2, y + 21, STEP_W - 3, 9, C_INK);
         else if (lv == LED_MID || lv == LED_BREATH) g_dither(x + 2, y + 21, STEP_W - 3, 9);
         if (U.page == PG_FX || ((pl_leds[B_FX] == LED_ON))) {
-            g_icon(FXIC[w], 8, x + 4, y + 20, 1, lv == LED_ON ? C_PAPER : C_INK);
+            g_icon(FXIC[w + 16 * U.fxb], 8, x + 4, y + 20, 1, lv == LED_ON ? C_PAPER : C_INK);
         }
     }
     for (b = 0; b < NBK; b++) {
@@ -1056,7 +1059,9 @@ static uint32_t hash2(uint32_t a, uint32_t b) { uint32_t h = a * 2654435761u ^ (
  * global morph. On the PUNCH-IN page an effect at rest shows its scene still, at a pose that reads. */
 static float fx_clock[NFX + 1];
 static const float FX_POSE[NFX + 1] = {0.6f, 0.3f, 0.6f, 0.45f, 0.5f, 0.1f, 0.3f, 0.5f, 1.0f, 0.4f, 1.2f, 0.2f,
-                                       0.9f, 0.5f, 1.3f, 1.0f, 1.0f};
+                                       0.9f, 0.5f, 1.3f, 1.0f,
+                                       0.3f, 0.3f, 0.7f, 0.4f, 0.6f, 0.5f, 0.4f, 0.5f, 0.3f, 0.25f, 0.5f, 0.4f,
+                                       0.3f, 0.5f, 0.5f, 0.4f, 1.0f};
 
 static void fx_clocks_run(void)                       /* once a frame */
 {
@@ -1229,7 +1234,7 @@ static void fx_anim(int fx, int x, int y, float b, int fg)
         g_fill(nx + 3, ny - 7, 2, 2, fg);
         break;
     }
-    default: {                                         /* MORPH: a square melting into a circle and back */
+    case 15: {                                         /* MORPH: a square melting into a circle and back */
         float m = 0.5f - 0.5f * SN(b * 0.25f + 0.25f);
         int dy;
         for (dy = -8; dy <= 8; dy++) {
@@ -1239,6 +1244,162 @@ static void fx_anim(int fx, int x, int y, float b, int fg)
             hw = (int)(pl_lerpf(8.0f, c, m) + 0.5f);
             if (hw > 0) g_fill(x + 12 - hw, y + 12 + dy, 2 * hw, 1, fg);
         }
+        break;
+    }
+    /* ---- bank B (PlayLoop FM BT) */
+    case 16:                                           /* GRAIN: a cloud of grains, each born and gone on its own */
+        for (i = 0; i < 16; i++) {
+            float t = b * 1.5f + (float)i / 16.0f, u = pl_wrap01(t);
+            uint32_t h = hash2((uint32_t)i, (uint32_t)t);
+            int px = x + 2 + (int)(h % 19u), py = y + 2 + (int)((h >> 8) % 19u), sz = u < 0.35f ? 2 : 1;
+            if (u < 0.8f) g_fill(px, py, sz, sz, fg);
+        }
+        break;
+    case 17: {                                         /* GATE: a square wave running through, open and shut */
+        int off = (int)(b * 8.0f);
+        for (i = 0; i < 24; i++) {
+            if (((i + off) & 7) < 4) g_fill(x + i, y + 5, 1, 13, fg);
+            else g_fill(x + i, y + 17, 1, 1, fg);
+        }
+        break;
+    }
+    case 18: {                                         /* PUMP: a speaker cone, sucked in on the beat, swelling back */
+        float u = ph * (2.0f - ph);
+        int r = 3 + (int)(u * 8.0f + 0.5f);
+        g_circle(x + 12, y + 12, r, fg);
+        g_circle(x + 12, y + 12, r > 5 ? r - 3 : 2, fg);
+        g_disc(x + 12, y + 12, 2, fg);
+        break;
+    }
+    case 19: {                                         /* ORBE: an orb ringing, its rings going out */
+        int k;
+        g_disc(x + 12, y + 12, 4, fg);
+        for (k = 0; k < 2; k++) {
+            int r = 6 + (int)(pl_wrap01(ph + k * 0.5f) * 6.0f);
+            if (r < 11 || ((int)(b * 16.0f) & 1)) g_circle(x + 12, y + 12, r, fg);
+        }
+        break;
+    }
+    case 20: {                                         /* RUSH: an arrow, faster and faster, its trail growing */
+        float u = ph * ph;
+        int ax = x + 2 + (int)(u * 16.0f), k;
+        g_tri(ax + 6, y + 12, ax, y + 7, ax, y + 17, fg);
+        for (k = 1; k <= 3; k++) {
+            int len = (int)(u * 4.0f * (float)k) + 1;
+            g_fill(ax - 2 - k * 3 - len + 1, y + 8 + k * 2, len, 1, fg);
+        }
+        break;
+    }
+    case 21: {                                         /* S950: a floppy disk, its shutter sliding */
+        int sh = (int)((0.5f + 0.5f * SN(b * 0.25f)) * 6.0f);
+        g_rect(x + 2, y + 2, 20, 20, fg);
+        g_rect(x + 7, y + 2, 10, 7, fg);
+        g_fill(x + 8 + sh, y + 3, 3, 5, fg);
+        g_rect(x + 5, y + 12, 14, 10, fg);
+        for (i = 0; i < 3; i++) g_fill(x + 7, y + 14 + i * 2, 10, 1, fg);
+        break;
+    }
+    case 22: {                                         /* AGE: a tired wave, wobbling, the dust on it */
+        float wob = 1.0f + 0.4f * SN(b * 0.13f);
+        int ly = 0;
+        for (i = 0; i < 24; i++) {
+            int wy = 12 - (int)(SN(i / 12.0f * wob + b * 0.25f) * 6.0f);
+            if (i) g_line(x + i - 1, ly, x + i, y + wy, fg);
+            ly = y + wy;
+        }
+        for (i = 0; i < 5; i++) {
+            uint32_t h = hash2((uint32_t)i + 40u, (uint32_t)(b * 6.0f));
+            g_pixel(x + (int)(h % 24u), y + (int)((h >> 8) % 24u), fg);
+        }
+        break;
+    }
+    case 23: {                                         /* SCATTER: four slices, shuffled on every beat */
+        static const int HT[4] = {16, 9, 13, 6};
+        uint32_t h = hash2(77u, (uint32_t)b);
+        int ord[4] = {0, 1, 2, 3}, k;
+        for (k = 3; k > 0; k--) { int j = (int)((h >> (k * 5)) % (uint32_t)(k + 1)), t = ord[k]; ord[k] = ord[j]; ord[j] = t; }
+        for (k = 0; k < 4; k++) {
+            int hh = HT[ord[k]];
+            if (ord[k] & 1) g_rect(x + 1 + k * 6, y + 20 - hh, 5, hh, fg);
+            else g_fill(x + 1 + k * 6, y + 20 - hh, 5, hh, fg);
+        }
+        g_fill(x, y + 21, 24, 1, fg);
+        break;
+    }
+    case 24: {                                         /* SUB: a slow deep wave under a quick small one */
+        int ly = 0, ly2 = 0;
+        for (i = 0; i < 24; i++) {
+            int wy = 15 - (int)(SN(i / 24.0f + b * 0.25f) * 6.0f), wy2 = 4 - (int)(SN(i / 6.0f + b) * 2.0f);
+            if (i) { g_line(x + i - 1, ly, x + i, y + wy, fg); g_line(x + i - 1, ly2, x + i, y + wy2, fg); }
+            ly = y + wy; ly2 = y + wy2;
+        }
+        g_fill(x + 11, y + 15, 2, 2, fg);
+        break;
+    }
+    case 25: {                                         /* PAN: a ball between two speakers, left and right */
+        int bx = x + 6 + (int)((0.5f + 0.5f * SN(b * 0.5f)) * 12.0f);
+        g_fill(x + 1, y + 6, 3, 12, fg);
+        g_fill(x + 20, y + 6, 3, 12, fg);
+        g_disc(bx, y + 12, 2, fg);
+        break;
+    }
+    case 26: {                                         /* WIDE: two walls moving apart and back */
+        int d = 2 + (int)((0.5f + 0.5f * SN(b * 0.25f)) * 8.0f);
+        g_fill(x + 12 - d - 1, y + 3, 2, 18, fg);
+        g_fill(x + 12 + d - 1, y + 3, 2, 18, fg);
+        g_tri(x + 12 - d - 3, y + 12, x + 12 - d, y + 9, x + 12 - d, y + 15, fg);
+        g_tri(x + 12 + d + 2, y + 12, x + 12 + d - 1, y + 9, x + 12 + d - 1, y + 15, fg);
+        g_fill(x + 11, y + 11, 2, 2, fg);
+        break;
+    }
+    case 27: {                                         /* PHASER: a wave with notches sweeping through it */
+        int off = (int)(b * 6.0f);
+        for (i = 0; i < 24; i++) {
+            int wy = 12 - (int)(SN(i / 8.0f + b * 0.25f) * 7.0f);
+            if (((i + off) % 8) >= 2) g_fill(x + i, y + wy, 1, 2, fg);
+        }
+        break;
+    }
+    case 28: {                                         /* CHORUS: three voices, never quite together */
+        int k;
+        for (k = 0; k < 3; k++) {
+            float dt = 0.06f * SN(b * 0.25f + k / 3.0f);
+            int ly = 0;
+            for (i = 0; i < 24; i++) {
+                int wy = 6 + k * 6 - (int)(SN(i / 12.0f + b * 0.25f + dt) * 3.0f);
+                if (i) g_line(x + i - 1, ly, x + i, y + wy, fg);
+                ly = y + wy;
+            }
+        }
+        break;
+    }
+    case 29: {                                         /* COMB: the teeth, a sweep running along them */
+        int sx = (int)((0.5f + 0.5f * SN(b * 0.25f)) * 22.0f);
+        g_fill(x, y + 3, 24, 3, fg);
+        for (i = 0; i < 24; i += 3) {
+            int d = i - sx < 0 ? sx - i : i - sx, len = d < 6 ? 15 - d : 8;
+            g_fill(x + i, y + 6, 1, len, fg);
+        }
+        break;
+    }
+    case 30: {                                         /* SPACE: a room, its back wall coming and going */
+        int s = 3 + (int)((0.5f + 0.5f * SN(b * 0.25f)) * 6.0f), a = 12 - s, c = 12 + s;
+        g_rect(x, y, 24, 24, fg);
+        g_rect(x + a, y + a, 2 * s, 2 * s, fg);
+        g_line(x, y, x + a, y + a, fg);
+        g_line(x + 23, y, x + c - 1, y + a, fg);
+        g_line(x, y + 23, x + a, y + c - 1, fg);
+        g_line(x + 23, y + 23, x + c - 1, y + c - 1, fg);
+        break;
+    }
+    default: {                                         /* DUB: echoes falling away, smaller and smaller */
+        int k, o = (int)(ph * 5.0f);
+        for (k = 0; k < 4; k++) {
+            int s = 7 - k * 2, px = x + 1 + k * 5 + o, py = y + 1 + k * 5 + o;
+            if (px + s > x + 24 || py + s > y + 24) continue;
+            if (k == 0) g_fill(px, py, s, s, fg); else g_rect(px, py, s, s, fg);
+        }
+        break;
     }
     }
     g_noclip();
@@ -1294,21 +1455,21 @@ static void draw_fx_grid(void)
 {
     const pattern_t *pat = &S.pat[Q.cur_slot];
     int i, s;
-    for (i = 0; i < NFX; i++) {
-        int x, y, live = Q.fx_live[i] != 0, shown = (Q.shown_bits >> i) & 1u;
+    for (i = 0; i < NFXA; i++) {                       /* (the bank on screen: FX again for the other) */
+        int k = i + 16 * U.fxb, x, y, live = Q.fx_live[k] != 0, shown = (Q.shown_bits >> k) & 1u;
         cell_xy(i, &x, &y);
         g_rect(x, y, CW, CHT, C_INK);
         g_notch(x, y, CW, 8, C_INK);
-        fx_anim(i, x + CW / 2 - 12, y + 1, (live || shown) ? fx_clock[i] : FX_POSE[i], C_INK);   /* still at rest */
-        g_caps_c(FXNAME[i], x + CW / 2, y + 27, 1, C_INK);
+        fx_anim(k, x + CW / 2 - 12, y + 1, (live || shown) ? fx_clock[k] : FX_POSE[k], C_INK);   /* still at rest */
+        g_caps_c(FXNAME[k], x + CW / 2, y + 27, 1, C_INK);
         for (s = 0; s < STEPS; s++) {                  /* the lane: a tick where the effect is recorded */
             int tx = x + CW / 2 - 16 + s * 2;
-            if ((pat->fx[s].mask >> i) & 1u) g_fill(tx, y + 34, 2, 4, C_INK);
+            if ((pat->fx[s].mask >> k) & 1u) g_fill(tx, y + 34, 2, 4, C_INK);
             else if (s % 4 == 0) g_pixel(tx, y + 37, C_INK);
         }
         if (Q.playing) g_fill(x + CW / 2 - 16 + Q.bar_shown * 2, y + 33, 2, 6, C_XOR);
         if (live || shown) g_fill(x, y, CW, CHT, C_XOR);
-        if (U.page == PG_FX && i == (Q.focus_fx < 0 ? 0 : Q.focus_fx)) cursor_brackets(i, 3);
+        if (U.page == PG_FX && k == (Q.focus_fx < 0 ? 16 * U.fxb : Q.focus_fx)) cursor_brackets(i, 3);
     }
 
     if (ui_rec_armed() && (frame / 15) % 3 != 0) g_frame(GX - 2, GY - 2, ROW_W + 4, 4 * CHT + 3 * GP + 4, 1, C_INK);
