@@ -553,7 +553,7 @@ static int rv_p1, rv_p2;
 static float rv_sm, rv_hp, rv_hpx, rv_acc, rv_l0, rv_r0, rv_l1, rv_r1, rv_decay_for = -1.0f;
 static int rv_tick;
 /* FILTER and CRUSH on some tracks only (PlayLoop FM BT): their tracks (0: the bus), their state on each */
-static volatile uint8_t fx_fsc, fx_csc;
+static volatile uint8_t fx_fsc PL_POOL, fx_csc PL_POOL;
 static float tf_s[ENG_NCH][4] PL_POOL, tc_l[ENG_NCH] PL_POOL, tc_r[ENG_NCH] PL_POOL;
 static int tc_ctr[ENG_NCH] PL_POOL;
 static uint8_t tf_mode[ENG_NCH] PL_POOL;

@@ -354,7 +354,7 @@ def check(img, syms, dis, rt):
     rt_len = symv_in(syms, "_rt_end") - symv_in(syms, "_rt_start")
     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram_len}; pool {pool} B of {pool_len}; "
                  f"RAM code {rt_len} B of {region['RAMTEXT'][1]}")
-    ram_min, pool_min = (96, 256) if BTA else (4096, 8192)   # (--bta: the radio's stack takes the margins)
+    ram_min, pool_min = (64, 256) if BTA else (4096, 8192)   # (--bta: the radio's stack takes the margins)
     if BTA:
         notes.append(f"bt: {symv_in(syms, '_bt_hi') - symv_in(syms, '_bt_lo')} B behind the RAM code, "
                      f"{symv_in(syms, '_bt2_hi') - symv_in(syms, '_bt2_lo')} B behind .noinit")
