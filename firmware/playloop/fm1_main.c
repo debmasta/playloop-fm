@@ -945,6 +945,18 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
         b[11] = 0;
         g_caps(b, 8, 80, 2, C_PAPER);
         g_caps(BTA_REV, 8, 100, 2, C_PAPER);
+        {   /* what the core said (EMU: stack, DBG: writes, bus, PC limit), where it was, what was held */
+            static const char *const N[5] = {"EMU ", "DBG ", "RET ", "SP  ", "FX  "};
+            uint32_t vv[5];
+            int k;
+            vv[0] = c->emu; vv[1] = c->dbg; vv[2] = c->rets; vv[3] = c->sp; vv[4] = Q.live_bits;
+            for (k = 0; k < 5; k++) {
+                for (i = 0; i < 4u; i++) b[i] = N[k][i];
+                for (i = 0; i < 8u; i++) b[4 + i] = H[(vv[k] >> (28u - 4u * i)) & 15u];
+                b[12] = 0;
+                g_caps(b, 8, 124 + 20 * k, 2, C_PAPER);
+            }
+        }
 #endif
     }
     lcd_full = 1;
