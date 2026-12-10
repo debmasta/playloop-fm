@@ -738,13 +738,17 @@ static void draw_layer(int kind)
         g_disc(GW - 24, off + 167, on ? 9 : 4, C_PAPER);
         g_text("Turn SELECT", 12, off + 214, C_PAPER);
     } else if (kind == 2) {                            /* morph */
+        int mt = U.morph_trk >= 0 && U.morph_trk < NTRK ? U.morph_trk : -1;   /* a track's own, or the song's */
+        float mv = mt >= 0 ? S.tmorph[mt] : S.morph;
         scene_big(15, fx_clock[NFX], 33);              /* as the MORPH effect looks, held */
-        g_caps("MORPH", 8, 8, 4, C_PAPER);
-        g_caps("AMOUNT", 8, 209, 2, C_PAPER);
-        g_fmt(b, sizeof b, "%d%%", (int)(S.morph * 100.0f + 0.5f));
+        if (mt >= 0) { g_fmt(b, sizeof b, "MORPH %c", TRK[mt]); g_caps(b, 8, 8, 4, C_PAPER); }
+        else g_caps("MORPH", 8, 8, 4, C_PAPER);
+        g_caps(mt >= 0 ? "TRACK" : "ALL", 8, 209, 2, C_PAPER);
+        if (mt >= 0 && S.morph > 0.0f) g_fmt(b, sizeof b, "%d%%+%d", (int)(mv * 100.0f + 0.5f), (int)(S.morph * 100.0f + 0.5f));
+        else g_fmt(b, sizeof b, "%d%%", (int)(mv * 100.0f + 0.5f));
         g_caps_r(b, GW - 8, 206, 3, C_PAPER);
         g_rect(8, 225, GW - 16, 8, C_PAPER);
-        g_fill(10, 227, (int)((GW - 20) * S.morph + 0.5f), 4, C_PAPER);
+        g_fill(10, 227, (int)((GW - 20) * mv + 0.5f), 4, C_PAPER);
     } else {                                           /* a sound browsed */
         int snd = CH[Q.cur].last.snd & 3;
         g_fmt(b, sizeof b, "SOUND %c%d", TRK[Q.cur], snd + 1);

@@ -240,7 +240,7 @@ void seq_trigger(int i, const step_t *st, uint32_t when, float vm)
 {
     float pit = (float)st->pit, dec = pl_powf(1.3f, (float)(st->len - 6)), amt = (float)st->bnd / 4.0f, xfm = 0.0f;
     const shape_t *k = &SHAPE(i, st->snd & 3);
-    float tune = k->tune, dk = k->dec, tone = k->tone, m = S.morph;
+    float tune = k->tune, dk = k->dec, tone = k->tone, m = pl_clampf(S.morph + S.tmorph[i], 0.0f, 1.0f);
     int to = k->to;
     if (Q.fx_on[FX_HALF]) { pit += fx_value(FX_HALF); dec *= 2.0f; }
     if (Q.fx_on[FX_FM]) xfm = fx_value(FX_FM) / 100.0f;
@@ -548,6 +548,7 @@ void song_new(void)
     tmix_default();
     lfo_default();
     S.morph = 0.0f;
+    for (k = 0; k < NTRK; k++) S.tmorph[k] = 0.0f;
     kit_default();
 }
 

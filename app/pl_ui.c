@@ -702,7 +702,7 @@ void ui_grid_morph(int on, float level)
         held = 0;
         S.morph = home;
     }
-    U.overlay = OV_MORPH;                             /* the morph layer, as the crank shows it */
+    U.morph_trk = -1; U.overlay = OV_MORPH;                             /* the morph layer, as the crank shows it */
     U.overlay_until = now_ms + (on ? 60000u : 600u);
     ui_mark_dirty();
 }
@@ -1272,8 +1272,14 @@ void ui_frame(const pl_input_t *in)
         U.overlay_until = now_ms + 1400u;
         ui_mark_dirty();
     }
-    if (in->enc[E_ALGO]) {
-        S.morph = pl_clampf(S.morph + (float)in->enc[E_ALGO] / 24.0f, 0.0f, 1.0f);
+    if (in->enc[E_ALGO]) {                            /* a track pad held: that track's own morph, else the song's */
+        int t, ht = -1;
+        for (t = 0; t < NTRK && ht < 0; t++) if (in->keys & (1u << BLACK_KEY[t])) ht = t;
+        if (ht >= 0) {
+            S.tmorph[ht] = pl_clampf(S.tmorph[ht] + (float)in->enc[E_ALGO] / 24.0f, 0.0f, 1.0f);
+            key_used[BLACK_KEY[ht]] = 1;
+        } else S.morph = pl_clampf(S.morph + (float)in->enc[E_ALGO] / 24.0f, 0.0f, 1.0f);
+        U.morph_trk = ht;
         U.overlay = OV_MORPH;
         U.overlay_until = now_ms + 1400u;
         ui_mark_dirty();

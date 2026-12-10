@@ -71,7 +71,8 @@ typedef struct {
     int full_redraw;
     int pad_flash[NTRK];                 /* a track pad was hit: its letter flashes */
     int btv, bt_sel;
-    int fxb;                             /* the FX page's bank: 0 PlayLoop's 16, 1 bank B (FX again) */                     /* SETUP's Bluetooth view (the --bta build: GLO again), its device row */
+    int fxb;
+    int morph_trk;                       /* the morph overlay: -1 the song's, else that track's (PlayLoop FM BT) */                             /* the FX page's bank: 0 PlayLoop's 16, 1 bank B (FX again) */                     /* SETUP's Bluetooth view (the --bta build: GLO again), its device row */
 } ui_t;
 extern ui_t U;
 

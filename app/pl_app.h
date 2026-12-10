@@ -124,6 +124,7 @@ typedef struct {
     float fxamt[NFX];                    /* crank positions 0..1 */
     mix_t mix;
     float morph;                         /* 0..1, song-wide */
+    float tmorph[NTRK];                  /* PlayLoop FM BT: each track's own, on top (a track pad held + ALGORITHM) */
     /* 1.1: every pattern has its own kit; kown[n]: pattern n has one (else it takes the kit in use
      * the first time it plays or is shown) */
     shape_t shape[SLOTS][NTRK][4];

@@ -270,6 +270,8 @@ int store_song_encode(uint8_t *buf, int cap)
     w8(&w, 'B');                                   /* PlayLoop FM BT: bank B's knobs and lanes (others stop before) */
     for (k = NFXA; k < NFX; k++) w8(&w, (int)(S.fxamt[k] * 255.0f + 0.5f));
     for (n = 0; n < SLOTS; n++) if ((used >> n) & 1u) put_fx_b(&w, &S.pat[n]);
+    w8(&w, 'T');                                   /* each track's own morph */
+    for (k = 0; k < NTRK; k++) w8(&w, (int)(S.tmorph[k] * 255.0f + 0.5f));
     return w.bad ? -1 : w.n;
 }
 
@@ -345,6 +347,7 @@ int store_song_decode(const uint8_t *buf, int len)
     S.bpm = (uint8_t)pl_clampi(r8(&r), 40, 240);
     S.song_on = (uint8_t)(r8(&r) != 0);
     S.morph = r8(&r) / 255.0f;
+    for (k = 0; k < NTRK; k++) S.tmorph[k] = 0.0f;   /* (a song without its 'T' part: none) */
     S.mix.vol = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.comp = (uint8_t)pl_clampi(r8(&r), 0, 100);
     S.mix.drive = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.verb = (uint8_t)pl_clampi(r8(&r), 0, 100);
     if (v2) S.swing = (uint8_t)pl_clampi(r8(&r), 50, 75);
@@ -424,6 +427,10 @@ int store_song_decode(const uint8_t *buf, int len)
             r.at++;
             for (k = NFXA; k < NFX; k++) S.fxamt[k] = r8(&r) / 255.0f;
             for (n = 0; n < SLOTS && !r.bad; n++) if ((used >> n) & 1u) get_fx_b(&r, &S.pat[n]);
+            if (!r.bad && r.at + 1 + NTRK <= len && buf[r.at] == 'T') {
+                r.at++;
+                for (k = 0; k < NTRK; k++) S.tmorph[k] = r8(&r) / 255.0f;
+            }
         }
     }
     return r.bad ? -1 : 0;
