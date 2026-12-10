@@ -360,6 +360,32 @@ static void knob(int k, int d)
             U.fx_row = FXA(Q.focus_fx) / 4;
             if (U.fxb != Q.focus_fx / 16) { U.fxb = Q.focus_fx / 16; U.full_redraw = 1; }
         }
+        else if (k == 1) {                            /* an effect held + KNOB 2: wiped from this pattern's lane */
+            static uint32_t wiped_at;
+            pattern_t *pt = &S.pat[Q.cur_slot];
+            char msg[28];
+            int f, n = 0, last = -1, s2;
+            if (now_ms - wiped_at < 400u) break;      /* (one turn: once) */
+            for (f = 0; f < NFX; f++) if (Q.fx_live[f]) { if (!n) undo_touch(U_LANE, Q.cur_slot, 0); n++; last = f; }
+            if (!n) { toast("hold an effect, turn KNOB 2"); break; }
+            wiped_at = now_ms;
+            for (f = 0; f < NFX; f++) {
+                int j;
+                if (!Q.fx_live[f]) continue;
+                Q.fx_live[f] = 0;                     /* (and no more recording of it under the hand) */
+                j = fx_note_idx(f);
+                for (s2 = 0; s2 < STEPS; s2++) {
+                    fxstep_t *e = &pt->fx[s2];
+                    e->mask &= ~(1u << f);
+                    if (j >= 0 && !(j >= NX_FILTER && (e->mask & ((1u << FX_FILTER) | (1u << FX_CRUSH)))))
+                        e->sc &= ~(15u << (4 * NX_NIB(j)));
+                }
+            }
+            if (n == 1) g_fmt(msg, sizeof msg, "%s wiped", FXDEF[last].name);
+            else g_fmt(msg, sizeof msg, "%d effects wiped", n);
+            toast(msg);
+            ui_mark_dirty();
+        }
         else if (k == 3) { fx_bend(Q.focus_fx, (float)d / 24.0f); ui_mark_dirty(); }
         break;
     case PG_LFO: {                                   /* the LFO picked (all tracks, or K S H P): shape, rate, target, depth */

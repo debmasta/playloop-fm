@@ -414,8 +414,11 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
         int fx = Q.focus_fx < 0 ? 0 : Q.focus_fx;
         slot_label(&k[0], "Effect");
         pl_strncpy(k[0].value, FXDEF[fx].name, 20);
-        k[0].frac = fx / 15.0f;
-        k[1].empty = k[2].empty = 1;
+        k[0].frac = fx / 31.0f;
+        slot_label(&k[1], "Wipe");                     /* an effect held + KNOB 2: out of the lane (PlayLoop FM BT) */
+        pl_strncpy(k[1].value, "HOLD+TURN", 20);
+        k[1].frac = 0.0f;
+        k[2].empty = 1;
         slot_label(&k[3], FXDEF[fx].label);
         fx_text(fx, k[3].value, 20);
         upcase(k[3].value);
