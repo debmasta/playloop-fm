@@ -69,7 +69,12 @@ enum { FX_REP, FX_ROLL, FX_HALF, FX_SKIP,
 #define NFXA 16                          /* bank A: PlayLoop's own (the LFOs, the Launchpad, the file's main part) */
 #define FXA(k) ((k) & 15)                /* a lane step keeps one amount a key: A and B on one key share it */
 
-typedef struct { uint32_t mask; uint8_t amt[NFXA]; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
+/* the punch-ins that play on notes, each with a track scope (a track pad held as it is punched in: that track only):
+ * its nibble in a lane step's sc, and Q.fx_sc / Q.fx_esc; 0 = every track, else a bit a track */
+enum { NX_REP, NX_ROLL, NX_HALF, NX_SKIP, NX_FM, NX_PITCH, NX_MORPH, NNX };
+int fx_note_idx(int k);                  /* -> NX_*, -1: not one of them */
+int fx_for(int k, int trk);              /* the punch-in plays on this track now */
+typedef struct { uint32_t mask; uint8_t amt[NFXA]; uint32_t sc; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
 
 typedef struct {
     track_t t[NTRK];
@@ -181,6 +186,7 @@ typedef struct {
     /* punch-in */
     uint8_t fx_live[NFX];                /* held now */
     uint8_t fx_on[NFX];                  /* what the sequencer plays at this step */
+    uint8_t fx_sc[NNX], fx_esc[NNX];     /* the note punch-ins' track scopes: held now, at this step (0: all) */
     float fx_use[NFX];
     uint32_t live_bits, shown_bits;
     int focus_fx;                        /* the effect the knobs bend, -1 */

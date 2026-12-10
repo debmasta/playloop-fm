@@ -272,6 +272,14 @@ int store_song_encode(uint8_t *buf, int cap)
     for (n = 0; n < SLOTS; n++) if ((used >> n) & 1u) put_fx_b(&w, &S.pat[n]);
     w8(&w, 'T');                                   /* each track's own morph */
     for (k = 0; k < NTRK; k++) w8(&w, (int)(S.tmorph[k] * 255.0f + 0.5f));
+    w8(&w, 'S');                                   /* the note punch-ins' track scopes, where not every track */
+    for (n = 0; n < SLOTS; n++) if ((used >> n) & 1u) {
+        int s2;
+        uint16_t sm = 0;
+        for (s2 = 0; s2 < STEPS; s2++) if (S.pat[n].fx[s2].sc) sm |= (uint16_t)(1u << s2);
+        w16(&w, sm);
+        for (s2 = 0; s2 < STEPS; s2++) if ((sm >> s2) & 1u) { w16(&w, (int)(S.pat[n].fx[s2].sc & 0xFFFFu)); w16(&w, (int)(S.pat[n].fx[s2].sc >> 16)); }
+    }
     return w.bad ? -1 : w.n;
 }
 
@@ -430,6 +438,17 @@ int store_song_decode(const uint8_t *buf, int len)
             if (!r.bad && r.at + 1 + NTRK <= len && buf[r.at] == 'T') {
                 r.at++;
                 for (k = 0; k < NTRK; k++) S.tmorph[k] = r8(&r) / 255.0f;
+                if (!r.bad && r.at < len && buf[r.at] == 'S') {
+                    r.at++;
+                    for (n = 0; n < SLOTS && !r.bad; n++) if ((used >> n) & 1u) {
+                        int s2;
+                        uint16_t sm = (uint16_t)r16(&r);
+                        for (s2 = 0; s2 < STEPS; s2++) if ((sm >> s2) & 1u) {
+                            uint32_t lo = (uint16_t)r16(&r);
+                            S.pat[n].fx[s2].sc = lo | ((uint32_t)(uint16_t)r16(&r) << 16);
+                        }
+                    }
+                }
             }
         }
     }

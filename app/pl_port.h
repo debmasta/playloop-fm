@@ -11,6 +11,13 @@
 #else
 #define PL_POOL __attribute__((aligned(4)))
 #endif
+/* PlayLoop FM BT: buffers only the audio touches may go to the SRAM the Bluetooth build leaves free (app_bta.ld's
+ * .bt_bss, zeroed at boot); elsewhere: the pool */
+#if defined(PL_FM1) && PLAYLOOP_BTA
+#define PL_XRAM __attribute__((section(".bt_bss"), aligned(4)))
+#else
+#define PL_XRAM PL_POOL
+#endif
 
 /* no C library on the device: the few routines the app needs */
 static inline void pl_memset(void *d, int v, size_t n)

@@ -128,6 +128,21 @@ int fx_bend(int k, float delta)
     return FXDEF[k].kind == 0 && fx_value_of(k, S.fxamt[k]) != before;
 }
 
+int fx_note_idx(int k)
+{
+    switch (k) {
+    case FX_REP: return NX_REP; case FX_ROLL: return NX_ROLL; case FX_HALF: return NX_HALF; case FX_SKIP: return NX_SKIP;
+    case FX_FM: return NX_FM; case FX_PITCH: return NX_PITCH; case FX_MORPH: return NX_MORPH;
+    default: return -1;
+    }
+}
+int fx_for(int k, int trk)
+{
+    int j = fx_note_idx(k);
+    if (!Q.fx_on[k]) return 0;
+    return j < 0 || !Q.fx_esc[j] || ((Q.fx_esc[j] >> trk) & 1u);
+}
+
 uint32_t fx_engine_mask(uint32_t bits)
 {
     uint32_t m = 0;
@@ -242,10 +257,10 @@ void seq_trigger(int i, const step_t *st, uint32_t when, float vm)
     const shape_t *k = &SHAPE(i, st->snd & 3);
     float tune = k->tune, dk = k->dec, tone = k->tone, m = pl_clampf(S.morph + S.tmorph[i], 0.0f, 1.0f);
     int to = k->to;
-    if (Q.fx_on[FX_HALF]) { pit += fx_value(FX_HALF); dec *= 2.0f; }
-    if (Q.fx_on[FX_FM]) xfm = fx_value(FX_FM) / 100.0f;
-    if (Q.fx_on[FX_PITCH]) pit += pl_floorf(fx_value(FX_PITCH) + 0.5f);   /* every voice up or down */
-    if (Q.fx_on[FX_MORPH]) m = fx_value(FX_MORPH) / 100.0f;               /* held, not turned */
+    if (fx_for(FX_HALF, i)) { pit += fx_value(FX_HALF); dec *= 2.0f; }
+    if (fx_for(FX_FM, i)) xfm = fx_value(FX_FM) / 100.0f;
+    if (fx_for(FX_PITCH, i)) pit += pl_floorf(fx_value(FX_PITCH) + 0.5f);   /* every voice up or down */
+    if (fx_for(FX_MORPH, i)) m = fx_value(FX_MORPH) / 100.0f;               /* held, not turned */
     if (hm_on) {                                 /* the LFOs on this note */
         pit += pl_floorf(HM.pit + 0.5f);
         dec *= pl_exp2f(HM.dec);
@@ -656,14 +671,16 @@ static void tick(uint32_t t)
     if (Q.rec_arm) {
         if (Q.erasing) {
             if (pat->fx[bpos].mask) Q.lane_pop[bpos] = 0;
-            pat->fx[bpos].mask = 0;
+            pat->fx[bpos].mask = 0; pat->fx[bpos].sc = 0;
         } else if (live) {
             fxstep_t *e = &pat->fx[bpos];
-            e->mask = 0;
+            e->mask = 0; e->sc = 0;
             for (k = 0; k < NFX; k++)
                 if (Q.fx_live[k]) {
+                    int j = fx_note_idx(k);
                     e->mask |= 1u << k;
                     e->amt[FXA(k)] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
+                    if (j >= 0) e->sc = (e->sc & ~(15u << (4 * j))) | ((uint32_t)(Q.fx_sc[j] & 15u) << (4 * j));
                 }
             Q.lane_pop[bpos] = 0;
         }
@@ -676,7 +693,15 @@ static void tick(uint32_t t)
             on = (pat->fx[bpos].mask >> k) & 1u;
             a = on ? pat->fx[bpos].amt[FXA(k)] / 255.0f : S.fxamt[k];
         }
-        if (k < NFXA && !Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) on = 1;   /* an LFO switches it */
+        {   /* its track scope: held, as punched in; recorded, as the lane has it; else (an LFO) all */
+            int j = fx_note_idx(k);
+            if (j >= 0) Q.fx_esc[j] = (uint8_t)(Q.fx_live[k] ? Q.fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * j)) & 15u : 0u);
+        }
+        if (k < NFXA && !Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
+            int j = fx_note_idx(k);
+            on = 1;
+            if (j >= 0) Q.fx_esc[j] = 0;
+        }
         Q.fx_on[k] = (uint8_t)on;
         Q.fx_use[k] = a;
         if (on) bits |= 1u << k;
@@ -691,9 +716,9 @@ static void tick(uint32_t t)
         anchor = 1;
     }
     rep_len = (int)fx_value(FX_REP);
-    ratchet = mode == 1 ? (int)fx_value(FX_ROLL) : 1;
-    if (mode == 0 && Q.fx_on[FX_SKIP] && pl_rng_range(&RNG, 1, 100) <= (int)fx_value(FX_SKIP))
-        skip = SKIPS[pl_rng_range(&RNG, 0, 4)];    /* like a record that jumps */
+    ratchet = (int)fx_value(FX_ROLL);
+    if (Q.fx_on[FX_SKIP] && pl_rng_range(&RNG, 1, 100) <= (int)fx_value(FX_SKIP))
+        skip = SKIPS[pl_rng_range(&RNG, 0, 4)];    /* like a record that jumps (the tracks in its scope) */
 
     dur = seq_step_samples();
     sw = seq_swing_of(Q.tick_count);
@@ -707,9 +732,11 @@ static void tick(uint32_t t)
          * e counts its steps since a punch-in started, so the punch-ins keep their meaning in steps */
         int div = trk_div(tr), mul = trk_mul(tr), len = tr->len ? tr->len : STEPS, sub;
         int on_grid = Q.tick_count % (uint32_t)div == 0;
-        int tmode = mode, tskip = skip, trep = rep_len, trat = ratchet, tanchor, tsince;
+        /* the punch-ins on this track (each has its scope: a track pad held as it went in, that track only) */
+        int tmode = fx_for(FX_ROLL, i) ? 1 : fx_for(FX_REP, i) ? 2 : fx_for(FX_HALF, i) ? 3 : 0;
+        int tskip = tmode == 0 && fx_for(FX_SKIP, i) ? skip : 0, trep = rep_len, trat = tmode == 1 ? ratchet : 1, tanchor, tsince;
         float sdur = dur / (float)mul;               /* one step of this track (at div 1) */
-        if (mode == 0 && !skip && lfo_on(i + 1)) {   /* the track's own LFO: a roll, repeat or skip on its steps */
+        if (tmode == 0 && !tskip && lfo_on(i + 1)) {   /* the track's own LFO: a roll, repeat or skip on its steps */
             int tg = S.lfo[i + 1].tgt - LT_FX;
             float a;
             if ((tg == FX_ROLL || tg == FX_REP || tg == FX_SKIP) && lfo_fx(i + 1, tg, (float)Q.tick_count, &a)) {

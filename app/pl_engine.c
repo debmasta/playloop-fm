@@ -742,11 +742,11 @@ static float sb_lp PL_POOL, sb_env PL_POOL, sb_sq PL_POOL, sb_f1 PL_POOL, sb_f2 
 static int sb_hi PL_POOL;
 /* ORBE and COMB: their own lines */
 #define OBN 768                                         /* C2 needs 678 */
-static int16_t ob_buf[OBN] PL_POOL;
+static int16_t ob_buf[OBN] PL_XRAM;
 static uint32_t ob_w PL_POOL;
 static float ob_lp PL_POOL, ob_d PL_POOL;
 #define CBN 256                                         /* up to 5.8 ms */
-static int16_t cb_buf[CBN] PL_POOL;
+static int16_t cb_buf[CBN] PL_XRAM;
 static uint32_t cb_w PL_POOL;
 /* PHASER */
 static float ph_s[2][4] PL_POOL, ph_fb[2] PL_POOL, ph_p PL_POOL;
