@@ -950,7 +950,22 @@ static void black_down(int b, int key)
         U.full_redraw = 1;
         return;
     }
-    if (b <= BK_P) track_pad(b, 1);
+    if (b <= BK_P) {
+        int k, n = 0;
+        for (k = 0; k < NFX; k++) {                   /* a note punch-in held already: this track joins its scope */
+            int j = fx_note_idx(k);
+            if (j < 0 || !Q.fx_live[k]) continue;
+            fx_sc[j] |= (uint8_t)(1u << b);
+            n++;
+        }
+        if (n) {
+            static const char TR[4] = {'K', 'S', 'H', 'P'};
+            char msg[24];
+            g_fmt(msg, sizeof msg, "fx on %c", TR[b]);
+            toast(msg);
+        }
+        track_pad(b, 1);
+    }
     else if (b <= BK_S4) sound_pad(b - BK_S1);
     else if (b == BK_CLEAR) {
         if (rec && Q.playing && (U.page == PG_FX || ((prev.buttons >> B_FX) & 1u))) {
@@ -1288,12 +1303,13 @@ void ui_frame(const pl_input_t *in)
         ui_mark_dirty();
     }
     if (in->enc[E_ALGO]) {                            /* a track pad held: that track's own morph, else the song's */
-        int t, ht = -1;
+        int t, ht = -1, d = in->enc[E_ALGO];
+        float st = (float)(d > 1 || d < -1 ? d * 3 : d) / 100.0f;   /* 1 % a click, quicker turned fast */
         for (t = 0; t < NTRK && ht < 0; t++) if (in->keys & (1u << BLACK_KEY[t])) ht = t;
         if (ht >= 0) {
-            S.tmorph[ht] = pl_clampf(S.tmorph[ht] + (float)in->enc[E_ALGO] / 24.0f, 0.0f, 1.0f);
+            S.tmorph[ht] = pl_clampf(S.tmorph[ht] + st, 0.0f, 1.0f);
             key_used[BLACK_KEY[ht]] = 1;
-        } else S.morph = pl_clampf(S.morph + (float)in->enc[E_ALGO] / 24.0f, 0.0f, 1.0f);
+        } else S.morph = pl_clampf(S.morph + st, 0.0f, 1.0f);
         U.morph_trk = ht;
         U.overlay = OV_MORPH;
         U.overlay_until = now_ms + 1400u;
