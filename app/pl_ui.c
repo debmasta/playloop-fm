@@ -677,7 +677,7 @@ static uint32_t grid_fx;                              /* punch-ins the Launchpad
 void ui_grid_fx(int k, int on)
 {
     if (on && k < NFXA) k += 16 * U.fxb;              /* (its 4 x 4: the bank on screen) */
-    if (on && fx_note_idx(k) >= 0) Q.fx_sc[fx_note_idx(k)] = 0;   /* (the Launchpad's: every track) */
+    if (on && fx_note_idx(k) >= 0) fx_sc[fx_note_idx(k)] = 0;   /* (the Launchpad's: every track) */
     if (on) grid_fx |= 1u << k;
     else grid_fx &= ~(1u << k);
     if (on) {
@@ -812,7 +812,7 @@ static void white_down(int w, int key)
         if (j >= 0) {                                 /* track pads held: on those tracks only (PlayLoop FM BT) */
             for (t = 0; t < NTRK; t++)
                 if (prev.keys & (1u << BLACK_KEY[t])) { sc |= 1 << t; key_used[BLACK_KEY[t]] = 1; }
-            Q.fx_sc[j] = (uint8_t)sc;
+            fx_sc[j] = (uint8_t)sc;
             if (sc) {
                 static const char TR[4] = {'K', 'S', 'H', 'P'};
                 char msg[24], tl[5];

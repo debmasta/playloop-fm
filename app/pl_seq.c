@@ -128,6 +128,8 @@ int fx_bend(int k, float delta)
     return FXDEF[k].kind == 0 && fx_value_of(k, S.fxamt[k]) != before;
 }
 
+uint8_t fx_sc[NNX] PL_POOL, fx_esc[NNX] PL_POOL;
+
 int fx_note_idx(int k)
 {
     switch (k) {
@@ -140,7 +142,7 @@ int fx_for(int k, int trk)
 {
     int j = fx_note_idx(k);
     if (!Q.fx_on[k]) return 0;
-    return j < 0 || !Q.fx_esc[j] || ((Q.fx_esc[j] >> trk) & 1u);
+    return j < 0 || !fx_esc[j] || ((fx_esc[j] >> trk) & 1u);
 }
 
 uint32_t fx_engine_mask(uint32_t bits)
@@ -680,7 +682,7 @@ static void tick(uint32_t t)
                     int j = fx_note_idx(k);
                     e->mask |= 1u << k;
                     e->amt[FXA(k)] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
-                    if (j >= 0) e->sc = (e->sc & ~(15u << (4 * j))) | ((uint32_t)(Q.fx_sc[j] & 15u) << (4 * j));
+                    if (j >= 0) e->sc = (e->sc & ~(15u << (4 * j))) | ((uint32_t)(fx_sc[j] & 15u) << (4 * j));
                 }
             Q.lane_pop[bpos] = 0;
         }
@@ -695,12 +697,12 @@ static void tick(uint32_t t)
         }
         {   /* its track scope: held, as punched in; recorded, as the lane has it; else (an LFO) all */
             int j = fx_note_idx(k);
-            if (j >= 0) Q.fx_esc[j] = (uint8_t)(Q.fx_live[k] ? Q.fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * j)) & 15u : 0u);
+            if (j >= 0) fx_esc[j] = (uint8_t)(Q.fx_live[k] ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * j)) & 15u : 0u);
         }
         if (k < NFXA && !Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
             int j = fx_note_idx(k);
             on = 1;
-            if (j >= 0) Q.fx_esc[j] = 0;
+            if (j >= 0) fx_esc[j] = 0;
         }
         Q.fx_on[k] = (uint8_t)on;
         Q.fx_use[k] = a;

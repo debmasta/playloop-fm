@@ -74,6 +74,7 @@ enum { FX_REP, FX_ROLL, FX_HALF, FX_SKIP,
 enum { NX_REP, NX_ROLL, NX_HALF, NX_SKIP, NX_FM, NX_PITCH, NX_MORPH, NNX };
 int fx_note_idx(int k);                  /* -> NX_*, -1: not one of them */
 int fx_for(int k, int trk);              /* the punch-in plays on this track now */
+extern uint8_t fx_sc[NNX], fx_esc[NNX];   /* their track scopes: held now, at this step (0: all; pool: RAM is short) */
 typedef struct { uint32_t mask; uint8_t amt[NFXA]; uint32_t sc; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
 
 typedef struct {
@@ -186,7 +187,6 @@ typedef struct {
     /* punch-in */
     uint8_t fx_live[NFX];                /* held now */
     uint8_t fx_on[NFX];                  /* what the sequencer plays at this step */
-    uint8_t fx_sc[NNX], fx_esc[NNX];     /* the note punch-ins' track scopes: held now, at this step (0: all) */
     float fx_use[NFX];
     uint32_t live_bits, shown_bits;
     int focus_fx;                        /* the effect the knobs bend, -1 */
