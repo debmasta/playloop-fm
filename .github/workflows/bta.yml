@@ -31,21 +31,12 @@ jobs:
         run: |
           export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
           set -o pipefail; python3 tools/build.py --bta 2>&1 | tee build.log
-          PL_LOOSE=1 python3 tools/build.py > build-nobt.log 2>&1 && cp build/playloop.fwsc playloop-nobt.fwsc || true   # (the same, no Bluetooth: a comparison)
-          for c in 96fc3bc 917600b; do   # (earlier steps, to tell when something broke)
-            git fetch -q --depth=40 origin main || true
-            rm -rf /tmp/old && git worktree add -q /tmp/old $c && (cd /tmp/old && python3 tools/build.py --bta > /dev/null 2>&1 && cp build/playloop-bta.fwsc $GITHUB_WORKSPACE/playloop-bta-$c.fwsc) || true
-            git worktree remove --force /tmp/old || true
-          done
       - name: Published as the release "bta-dev"
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           touch build.log; files="build.log"
-          [ -f playloop-nobt.fwsc ] && files="$files playloop-nobt.fwsc"
-          for f in playloop-bta-*.fwsc; do [ -f "$f" ] && files="$files $f"; done
-          [ -f build-nobt.log ] && files="$files build-nobt.log"
           [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
           [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }
           [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }   # (a crash's PC: what it was)
