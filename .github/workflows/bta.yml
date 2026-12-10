@@ -38,5 +38,7 @@ jobs:
         run: |
           touch build.log; files="build.log"
           [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
+          [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }
+          [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }   # (a crash's PC: what it was)
           gh release delete bta-dev -y --cleanup-tag 2>/dev/null || true
           gh release create bta-dev $files --prerelease --title "PlayLoop FM BT (dev)" --notes "Bluetooth audio out: ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
