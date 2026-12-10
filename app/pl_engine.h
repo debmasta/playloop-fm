@@ -53,7 +53,8 @@ void eng_set_tempo(float bpm);
 void eng_set_capture(int on);
 void eng_set_fx_values(float crush01, float tape_sec, int rev_16ths, float fuzz01, int echo_16ths,
                        float spew_fb01, float ring_hz, int sweep_16ths, uint32_t anchor, float samples_per_16th);
-void eng_set_fx_b(const float *v);              /* bank B's values (ENG_NFXB, FX_GRAIN's order, as fx_value) */
+void eng_set_fx_b(const float *v);
+void eng_set_fx_scope(int filter_trk, int crush_trk);  /* a bit a track: FILTER, CRUSH only there; 0: the bus */              /* bank B's values (ENG_NFXB, FX_GRAIN's order, as fx_value) */
 void eng_set_mix(float vol_gain, float comp01, float drive01, float verb01);
 void eng_set_track(int ch, float gain, float pan, float drive01, float send01);   /* the track mixer: level as a
                                                    gain, pan -1..1, its own drive, its reverb send */

@@ -552,6 +552,11 @@ static float rv_ap1[AP1], rv_ap2[AP2];
 static int rv_p1, rv_p2;
 static float rv_sm, rv_hp, rv_hpx, rv_acc, rv_l0, rv_r0, rv_l1, rv_r1, rv_decay_for = -1.0f;
 static int rv_tick;
+/* FILTER and CRUSH on some tracks only (PlayLoop FM BT): their tracks (0: the bus), their state on each */
+static volatile uint8_t fx_fsc, fx_csc;
+static float tf_s[ENG_NCH][4] PL_POOL, tc_l[ENG_NCH] PL_POOL, tc_r[ENG_NCH] PL_POOL;
+static int tc_ctr[ENG_NCH] PL_POOL;
+static uint8_t tf_mode[ENG_NCH] PL_POOL;
 static uint32_t sp_tail PL_POOL;                   /* SPACE (bank B): its tail still ringing */
 static float sp_amt PL_POOL, sp_dec PL_POOL, sp_in PL_POOL;
 
@@ -1088,6 +1093,27 @@ static void render_block(float *outl, float *outr, int n)
         ck_read = (ck_read + 1u) & (CKQ - 1u);
         if (dt >= 0) break;
     }
+    mask = fx_mask;
+    ftg = fx_filter;
+    if (mask & FXE_SWEEP) {                        /* sweep: the low-pass swings with the beat */
+        float st = fx_step < 1000.0f ? 1000.0f : fx_step;
+        float ph = grid_phase(st * (float)(fx_swp_div < 1 ? 1 : fx_swp_div));
+        float cc = 0.5f - 0.5f * pl_fsin01(pl_wrap01(ph + 0.25f));
+        ftg = -0.9f + 0.7f * cc;
+    }
+    filt_sm += filt_k * (ftg - filt_sm);
+    fmode = filt_sm < -0.04f ? 1 : (filt_sm > 0.04f ? 2 : 0);
+    fk = (mask & FXE_SWEEP) ? 0.35f : 1.0f / 1.6f;
+    if (fmode) {
+        float fc = fmode == 1 ? 16000.0f * pl_exp2f(filt_sm * 6.5f) : 40.0f * pl_exp2f(filt_sm * 7.0f), g;
+        if (fc > 0.45f * SR) fc = 0.45f * SR;
+        g = pl_tanf(PL_PI * fc * INV_SR);
+        fa1 = 1.0f / (1.0f + g * (g + fk));
+        fa2 = g * fa1;
+        fa3 = g * fa2;
+    } else {
+        fic1l = fic2l = fic1r = fic2r = 0.0f;
+    }
     for (i = 0; i < n; i++) kl[i] = kr[i] = ml[i] = mr[i] = vk[i] = 0.0f;
 
     while (pos < n) {                              /* voices, split at each event's sample */
@@ -1119,6 +1145,25 @@ static void render_block(float *outl, float *outr, int n)
             for (j = 0; j < m; j++) st_l[j] = st_r[j] = 0.0f;
             if (tails[c].active) voice_render(&tails[c], st_l, st_r, m);
             if (voices[c].active) voice_render(&voices[c], st_l, st_r, m);
+            if (fmode && ((fx_fsc >> c) & 1u)) {   /* FILTER on this track only (PlayLoop FM BT) */
+                float *q = tf_s[c];
+                if (fmode == 1 && tf_mode[c] != 1) { q[0] = q[2] = 0.0f; q[1] = st_l[0]; q[3] = st_r[0]; }
+                if (fmode == 1) { svf_low(st_l, m, &q[0], &q[1], fa1, fa2, fa3); svf_low(st_r, m, &q[2], &q[3], fa1, fa2, fa3); }
+                else { svf_high(st_l, m, &q[0], &q[1], fa1, fa2, fa3, fk); svf_high(st_r, m, &q[2], &q[3], fa1, fa2, fa3, fk); }
+                tf_mode[c] = (uint8_t)fmode;
+            } else tf_mode[c] = 0;
+            if ((mask & FXE_CRUSH) && ((fx_csc >> c) & 1u)) {   /* CRUSH on this track only */
+                float ca = pl_clampf(fx_crush, 0.0f, 1.0f), q = 24.0f - ca * 20.0f, iq = 1.0f / q;
+                int hold = 2 + (int)(ca * 22.0f);
+                for (j = 0; j < m; j++) {
+                    if (--tc_ctr[c] <= 0) {
+                        tc_ctr[c] = hold;
+                        tc_l[c] = (float)(int32_t)(st_l[j] * q) * iq;
+                        tc_r[c] = (float)(int32_t)(st_r[j] * q) * iq;
+                    }
+                    st_l[j] = tc_l[c]; st_r[j] = tc_r[c];
+                }
+            }
             if (dv01 > 0.001f) {                   /* the track's own drive, before its level */
                 float gi = 0.5f + dv01 * 5.5f, dout = 1.0f / pl_ftanh(gi);
                 for (j = 0; j < m; j++) { st_l[j] = pl_ftanh(st_l[j] * gi) * dout; st_r[j] = pl_ftanh(st_r[j] * gi) * dout; }
@@ -1144,27 +1189,6 @@ static void render_block(float *outl, float *outr, int n)
         pos = next;
     }
 
-    mask = fx_mask;
-    ftg = fx_filter;
-    if (mask & FXE_SWEEP) {                        /* sweep: the low-pass swings with the beat */
-        float st = fx_step < 1000.0f ? 1000.0f : fx_step;
-        float ph = grid_phase(st * (float)(fx_swp_div < 1 ? 1 : fx_swp_div));
-        float cc = 0.5f - 0.5f * pl_fsin01(pl_wrap01(ph + 0.25f));
-        ftg = -0.9f + 0.7f * cc;
-    }
-    filt_sm += filt_k * (ftg - filt_sm);
-    fmode = filt_sm < -0.04f ? 1 : (filt_sm > 0.04f ? 2 : 0);
-    fk = (mask & FXE_SWEEP) ? 0.35f : 1.0f / 1.6f;
-    if (fmode) {
-        float fc = fmode == 1 ? 16000.0f * pl_exp2f(filt_sm * 6.5f) : 40.0f * pl_exp2f(filt_sm * 7.0f), g;
-        if (fc > 0.45f * SR) fc = 0.45f * SR;
-        g = pl_tanf(PL_PI * fc * INV_SR);
-        fa1 = 1.0f / (1.0f + g * (g + fk));
-        fa2 = g * fa1;
-        fa3 = g * fa2;
-    } else {
-        fic1l = fic2l = fic1r = fic2r = 0.0f;
-    }
     tempo = fx_tempo < 30.0f ? 30.0f : fx_tempo;
     drv = pl_clampf(mx_drive, 0.0f, 1.0f);
     cmp = pl_clampf(mx_comp, 0.0f, 1.0f);
@@ -1182,7 +1206,7 @@ static void render_block(float *outl, float *outr, int n)
         duck = d;
     }
 
-    if (mask & FXE_CRUSH) {                        /* crush: sample and hold plus coarse steps */
+    if ((mask & FXE_CRUSH) && !fx_csc) {           /* crush: sample and hold plus coarse steps (on the bus) */
         float ca = pl_clampf(fx_crush, 0.0f, 1.0f);
         int hold = 2 + (int)(ca * 22.0f), cc = cr_ctr;
         float q = 24.0f - ca * 20.0f, iq = 1.0f / q, cl = cr_l, crr = cr_r;
@@ -1240,7 +1264,10 @@ static void render_block(float *outl, float *outr, int n)
         fic2l = L[0]; fic2r = R[0];
     }
     fmode_was = fmode;
-    if (fmode == 1) {                              /* the morphing filter */
+    if (fx_fsc) {                                  /* (on some tracks only: done on them, above) */
+        fic1l = fic2l = fic1r = fic2r = 0.0f;
+        fmode_was = 0;
+    } else if (fmode == 1) {                       /* the morphing filter */
         svf_low(L, n, &fic1l, &fic2l, fa1, fa2, fa3);
         svf_low(R, n, &fic1r, &fic2r, fa1, fa2, fa3);
     } else if (fmode == 2) {
@@ -1677,6 +1704,7 @@ void eng_midi_clock(uint32_t when, uint8_t st)
 void eng_midi_clock_stop(void) { mr_stop = 1; }
 
 void eng_set_fx(int mask) { fx_mask = mask; }
+void eng_set_fx_scope(int filter_trk, int crush_trk) { fx_fsc = (uint8_t)filter_trk; fx_csc = (uint8_t)crush_trk; }
 void eng_set_filter(float f) { fx_filter = f; }
 void eng_set_tempo(float bpm) { fx_tempo = bpm; }
 void eng_set_capture(int on) { cap_on = on != 0; }

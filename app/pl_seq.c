@@ -135,6 +135,7 @@ int fx_note_idx(int k)
     switch (k) {
     case FX_REP: return NX_REP; case FX_ROLL: return NX_ROLL; case FX_HALF: return NX_HALF; case FX_SKIP: return NX_SKIP;
     case FX_FM: return NX_FM; case FX_PITCH: return NX_PITCH; case FX_MORPH: return NX_MORPH;
+    case FX_FILTER: return NX_FILTER; case FX_CRUSH: return NX_CRUSH;
     default: return -1;
     }
 }
@@ -682,7 +683,12 @@ static void tick(uint32_t t)
                     int j = fx_note_idx(k);
                     e->mask |= 1u << k;
                     e->amt[FXA(k)] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
-                    if (j >= 0) e->sc = (e->sc & ~(15u << (4 * j))) | ((uint32_t)(fx_sc[j] & 15u) << (4 * j));
+                    if (j >= 0) {                     /* (FILTER and CRUSH share a nibble: every track if either is) */
+                        int b = 4 * NX_NIB(j);
+                        uint32_t old = (e->sc >> b) & 15u, v = fx_sc[j] & 15u;
+                        if (j == NX_CRUSH && ((e->mask >> FX_FILTER) & 1u)) v = (!old || !v) ? 0u : (old | v);
+                        e->sc = (e->sc & ~(15u << b)) | (v << b);
+                    }
                 }
             Q.lane_pop[bpos] = 0;
         }
@@ -697,7 +703,7 @@ static void tick(uint32_t t)
         }
         {   /* its track scope: held, as punched in; recorded, as the lane has it; else (an LFO) all */
             int j = fx_note_idx(k);
-            if (j >= 0) fx_esc[j] = (uint8_t)(Q.fx_live[k] ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * j)) & 15u : 0u);
+            if (j >= 0) fx_esc[j] = (uint8_t)(Q.fx_live[k] ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * NX_NIB(j))) & 15u : 0u);
         }
         if (k < NFXA && !Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
             int j = fx_note_idx(k);
@@ -930,6 +936,7 @@ void seq_apply_fx(void)
     Q.shown_bits = bits;
     eng_set_fx(fx_engine_mask(bits));
     eng_set_filter(((bits >> FX_FILTER) & 1u) ? fx_now(FX_FILTER, 0) / 100.0f : 0.0f);
+    eng_set_fx_scope(((bits >> FX_FILTER) & 1u) ? fx_esc[NX_FILTER] : 0, ((bits >> FX_CRUSH) & 1u) ? fx_esc[NX_CRUSH] : 0);
     eng_set_tempo((float)S.bpm);
     eng_set_fx_values(fx_now(FX_CRUSH, 1) / 100.0f, fx_value(FX_TAPE), (int)fx_value(FX_REV),
                       fx_now(FX_FUZZ, 2) / 100.0f, (int)fx_value(FX_ECHO), fx_value(FX_SPEW) / 100.0f,

@@ -71,7 +71,8 @@ enum { FX_REP, FX_ROLL, FX_HALF, FX_SKIP,
 
 /* the punch-ins that play on notes, each with a track scope (a track pad held as it is punched in: that track only):
  * its nibble in a lane step's sc, and Q.fx_sc / Q.fx_esc; 0 = every track, else a bit a track */
-enum { NX_REP, NX_ROLL, NX_HALF, NX_SKIP, NX_FM, NX_PITCH, NX_MORPH, NNX };
+enum { NX_REP, NX_ROLL, NX_HALF, NX_SKIP, NX_FM, NX_PITCH, NX_MORPH, NX_FILTER, NX_CRUSH, NNX };
+#define NX_NIB(j) ((j) > 7 ? 7 : (j))         /* a lane step's nibble: FILTER and CRUSH share the last */
 int fx_note_idx(int k);                  /* -> NX_*, -1: not one of them */
 int fx_for(int k, int trk);              /* the punch-in plays on this track now */
 extern uint8_t fx_sc[NNX], fx_esc[NNX];   /* their track scopes: held now, at this step (0: all; pool: RAM is short) */

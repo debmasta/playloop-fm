@@ -1464,6 +1464,7 @@ static void draw_fx_grid(void)
         cell_xy(i, &x, &y);
         g_rect(x, y, CW, CHT, C_INK);
         g_notch(x, y, CW, 8, C_INK);
+        if (fx_note_idx(k) >= 0) g_fill(x + CW - 5, y + 2, 3, 3, C_INK);   /* a dot: a track pad can keep it to its track */
         fx_anim(k, x + CW / 2 - 12, y + 1, (live || shown) ? fx_clock[k] : FX_POSE[k], C_INK);   /* still at rest */
         g_caps_c(FXNAME[k], x + CW / 2, y + 27, 1, C_INK);
         for (s = 0; s < STEPS; s++) {                  /* the lane: a tick where the effect is recorded */
