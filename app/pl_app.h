@@ -159,6 +159,8 @@ typedef struct {                         /* settings (saved with the user sounds
     uint8_t palette, invert, leds, sync, swing_view, rnd_style, rnd_density, lib_open;
     uint8_t screen_safe;                 /* 1: the panel at 12 MHz (C held at power-on toggles it) */
     uint8_t usb_only;                    /* 1: the device's own output is silent while a computer records over USB */
+    int8_t sync_ofs;                     /* PlayLoop FM BT: following a clock, the steps this many 2 ms early (<0) or
+                                          * late (>0) against it (the leader's audio and ours apart); SELECT turns it */
 } settings_t;
 
 extern song_t S;                         /* the working song */

@@ -673,6 +673,7 @@ void ui_grid_mute(int ch)
     toast(msg);
 }
 
+static uint8_t ofs_pending;                           /* the SYNC OFFSET changed: kept at the stop */
 static uint32_t grid_fx;                              /* punch-ins the Launchpad holds */
 void ui_grid_fx(int k, int on)
 {
@@ -1294,7 +1295,14 @@ void ui_frame(const pl_input_t *in)
     }
 
     /* encoders */
-    if (in->enc[E_SELECT]) {
+    if (ofs_pending && !Q.playing) { ofs_pending = 0; plat_save_user(); }   /* (the offset kept: once stopped) */
+    if (in->enc[E_SELECT] && seq_following()) {      /* the tempo comes from outside: SELECT sets the SYNC OFFSET */
+        char msg[28];
+        SET.sync_ofs = (int8_t)pl_clampi(SET.sync_ofs + in->enc[E_SELECT], -125, 50);
+        g_fmt(msg, sizeof msg, "sync offset %d ms", SET.sync_ofs * 2);
+        toast(msg);
+        ofs_pending = 1;
+    } else if (in->enc[E_SELECT]) {
         int d = in->enc[E_SELECT];
         if (d > 2 || d < -2) d *= 3;
         S.bpm = (uint8_t)pl_clampi(S.bpm + d, 40, 240);

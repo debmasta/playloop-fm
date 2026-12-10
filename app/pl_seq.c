@@ -249,6 +249,7 @@ static uint32_t ext_step_time(uint32_t prev, float plain)
     if (!seq_following() || !X.live || X.k < 2u || X.t <= 0.0f) return 0u;
     if ((int32_t)(eng_now() - X.last) > (int32_t)eng_sr()) { X.live = 0; X.k = 0; return 0u; }   /* gone */
     want = X.p + ((float)(Q.tick_count * 6u + 1u) - (float)X.n) * X.t;   /* (tick_count: the step to come) */
+    want += (float)SET.sync_ofs * 0.002f * eng_sr();                     /* (SYNC OFFSET: ahead of the clock or after) */
     d = want - (float)(int32_t)(prev - X.base);
     d = pl_clampf(d, plain * 0.75f, plain * 1.25f);
     return pl_f2u(d < 1.0f ? 1.0f : d);
@@ -618,7 +619,10 @@ void seq_start(void)
         uint32_t tc = n <= 1.0f ? 0u : (uint32_t)((n - 1.0f) / 6.0f) + 1u;   /* the step after it */
         tc = (tc + STEPS - 1u) / STEPS * STEPS;                            /* the next bar line */
         Q.tick_count = tc;
-        Q.next_sample = X.base + pl_f2u(X.p + ((float)(tc * 6u + 1u) - (float)X.n) * X.t);
+        {
+            float at = X.p + ((float)(tc * 6u + 1u) - (float)X.n) * X.t + (float)SET.sync_ofs * 0.002f * eng_sr();
+            Q.next_sample = X.base + pl_f2u(at < rel ? rel : at);
+        }
     }
 }
 

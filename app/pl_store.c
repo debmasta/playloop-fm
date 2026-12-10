@@ -470,6 +470,7 @@ int store_user_encode(uint8_t *buf, int cap)
         wname(&w, USER[u].name);
         for (k = 0; k < ENG_NPARAM; k++) wf(&w, USER[u].p[k]);
     }
+    w8(&w, 'O'); w8(&w, (uint8_t)SET.sync_ofs);   /* PlayLoop FM BT: the SYNC OFFSET (others stop before) */
     return w.bad ? -1 : w.n;
 }
 
@@ -512,6 +513,8 @@ int store_user_decode(const uint8_t *buf, int len)
         if (r.bad) break;
         user_used[u] = 1;
     }
+    SET.sync_ofs = 0;
+    if (!r.bad && r.at + 2 <= len && buf[r.at] == 'O') { r.at++; SET.sync_ofs = (int8_t)pl_clampi((int8_t)r8(&r), -125, 50); }
     return r.bad ? -1 : 0;
 }
 
