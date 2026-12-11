@@ -126,7 +126,10 @@ static struct {
 #ifndef FELUCCA_UAC_RING_ATTR
 #define FELUCCA_UAC_RING_ATTR
 #endif
-#if FELUCCA_UAC_DEEP
+#if FELUCCA_UAC_DEEP == 2       /* (PlayLoop FM BT: the half more in hand, in the 512-frame ring: it fits with 128-frame halves) */
+#define UA_N 512u
+#define UA_DEEP HALF_FRAMES
+#elif FELUCCA_UAC_DEEP
 #define UA_N 1024u               /* ring, frames (16-bit L | R << 16); a power of two */
 #define UA_DEEP HALF_FRAMES
 #else
