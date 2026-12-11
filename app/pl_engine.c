@@ -27,7 +27,13 @@ typedef struct {
     uint8_t wave, mmode, fmode, nshape;
     float freq, oatk, odec, mrate, mamt, nfreq, nq, natk, ndec, mix, dist, eqfreq, eqgain, level;
     float ngain;                     /* noise level match to the Playdate build (see put_patch) */
+    float fenv;                      /* a synth voice: the filter envelope, octaves */
 } patch_t;
+/* A synth voice (2.2, wave 3, PL_SYNTH) reads the same 18 values another way: mmode its machine (DUAL two
+ * saws that turn into a sync sweep, PULSE two drifting pulses, TONE phase-modulated sines, BITS a chip that
+ * crumbles), mrate the colour (what moves within the machine), mamt the sub, nfreq / nq / fmode the filter,
+ * fenv its envelope, natk the glide, ndec the filter decay, mix the noise. */
+#define PL_SYNTH 3
 
 /* the factory kit (the same sounds as the Playdate build): wave, freq, oAtk, oDec, mMode, mRate,
  * mAmt, fMode, nFreq, nQ, nShape, nAtk, nDec, mix, dist, eqFreq, eqGain, level */
@@ -96,7 +102,7 @@ float eng_sr(void) { return SR; }
 /* ------------------------------------------------------------ voice */
 
 static pl_rng_t noise_rng = {0x12345678u};
-static inline float white(void)
+static inline __attribute__((always_inline)) float white(void)
 {
     uint32_t x = noise_rng.s;
     x ^= x << 13;
@@ -112,11 +118,22 @@ typedef struct {
     int wave;
     float phase, inc, f0;
     float oenv, oatkinc, ocoef; int oatt;
-    int mmode; float mamt, menv, mcoef, mphase, minc, mlp, mlpcoef;
     float xidx, xphase, xinc;
     int fmode; float a1, a2, a3, k, ic1, ic2;
-    int nshape, natt; float nenv, natkinc, ncoef, nmaincoef, nlin;
-    int clapn, clapctr, claplen;
+    union {                          /* a drum's mod and noise, or a synth's oscillators and filter (RAM) */
+        struct {
+            int mmode; float mamt, menv, mcoef, mphase, minc, mlp, mlpcoef;
+            int nshape, natt; float nenv, natkinc, ncoef, nmaincoef, nlin;
+            int clapn, clapctr, claplen;
+        };
+        struct {
+            int sw;                  /* the machine: dual, pulse, tone, bits */
+            float ph2, ph3, det, subph, color, sub, nmix;
+            float fenv, fcoef, famt, fbase;   /* filter: envelope 1 -> 0 (per 8 samples), octaves, cutoff / SR */
+            float tgt, gcoef;        /* glide: the increment it goes to, per sample */
+            float drift, lfo, mfb;   /* drift, the pulse's own PWM, the tone's feedback */
+        };
+    };
     float go, gn, drive, comp;
     int eqon; float b0, b1, b2, ea1, ea2, z1, z2;
     float gl, gr;
@@ -125,19 +142,22 @@ typedef struct {
 
 static voice_t voices[ENG_NCH], tails[ENG_NCH];
 
+static void voice_out(voice_t *v, const patch_t *p, const eng_event_t *e);
+static void synth_trigger(voice_t *v, const patch_t *p, const eng_event_t *e);
 static void voice_trigger(voice_t *v, voice_t *tail, const patch_t *p, const eng_event_t *e)
 {
     float pr = pl_exp2f(e->pitch * (1.0f / 12.0f));
     float dm = e->decmul < 0.05f ? 0.05f : e->decmul;
     float mr = e->modrate < 0.05f ? 0.05f : e->modrate;
-    float fc, g, go, gn, pan;
+    float fc, g, go, gn;
 
     /* the old note fades out instead of being cut off mid-cycle */
-    if (v->active && (v->oenv * v->go + v->nenv * v->gn) > VOICE_OFF * 4.0f) {
+    if (v->active && (v->wave == PL_SYNTH ? v->oenv * v->go : v->oenv * v->go + v->nenv * v->gn) > VOICE_OFF * 4.0f) {
         *tail = *v;
         tail->fade = 1.0f;
         tail->fadestep = 1.0f / (FADE_S * SR);
     }
+    if (p->wave == PL_SYNTH) { synth_trigger(v, p, e); return; }
 
     v->ctr = 0;
     v->wave = p->wave;
@@ -195,7 +215,12 @@ static void voice_trigger(voice_t *v, voice_t *tail, const patch_t *p, const eng
     gn = 2.0f * p->mix;          if (gn > 1.0f) gn = 1.0f;
     v->go = go * e->vol;
     v->gn = gn * e->vol * p->ngain;
+    voice_out(v, p, e);
+}
 
+static void voice_out(voice_t *v, const patch_t *p, const eng_event_t *e)   /* drive, eq, pan, level */
+{
+    float pan;
     if (p->dist > 0.001f) {
         v->drive = 1.0f + p->dist * p->dist * 24.0f;
         v->comp = 1.0f / pl_ftanh(v->drive);
@@ -228,6 +253,58 @@ static void voice_trigger(voice_t *v, voice_t *tail, const patch_t *p, const eng
     v->fade = 1.0f;
     v->fadestep = 0.0f;
     v->active = 1;
+}
+
+/* ---- the synth voice (2.2): two oscillators and a sub into a filter with its own envelope, then the amp.
+ * Pitch, length, the step's bend (filter envelope) and rate (filter decay), tone, FM and morph all act on it. */
+static void synth_trigger(voice_t *v, const patch_t *p, const eng_event_t *e)
+{
+    float pr = pl_exp2f(e->pitch * (1.0f / 12.0f));
+    float dm = e->decmul < 0.05f ? 0.05f : e->decmul;
+    float mr = e->modrate < 0.05f ? 0.05f : e->modrate;
+    float tgt = p->freq * pr * INV_SR, was = v->inc;
+    int glide = p->natk > 0.002f && v->active && v->wave == PL_SYNTH && was > 0.0f;
+    if (tgt > 0.45f) tgt = 0.45f;
+    v->ctr = 0;
+    v->wave = PL_SYNTH;
+    v->sw = p->mmode;
+    v->f0 = tgt;
+    v->tgt = tgt;
+    v->inc = glide ? was : tgt;
+    v->gcoef = glide ? pl_expf(-1.0f / (p->natk * SR)) : 0.0f;
+    if (!glide) {                                  /* the second oscillator starts anywhere: no two notes alike */
+        v->phase = v->subph = v->ph3 = v->mfb = 0.0f;
+        v->ph2 = 0.5f + 0.5f * white();
+        v->lfo = 0.5f + 0.5f * white();
+        v->drift = white() * 0.0015f;
+    }
+    v->color = p->mrate;
+    v->det = p->mmode == 0 ? pl_exp2f((p->mrate < 0.5f ? p->mrate * 2.0f : 1.0f) * (0.3f / 12.0f))  /* up to 30 cents */
+           : pl_exp2f(0.07f / 12.0f);                                                             /* pulses: 7 cents */
+    v->sub = p->mamt;
+    v->nmix = p->mix * 0.7f;
+
+    if (p->oatk > 0.0005f) { v->oatt = 1; v->oenv = 0.0f; v->oatkinc = 1.0f / (p->oatk * SR); }
+    else { v->oatt = 0; v->oenv = 1.0f; }
+    v->ocoef = pl_t60coef(p->odec * dm, SR);
+
+    v->fbase = p->nfreq * pl_exp2f(e->pitch * (1.0f / 24.0f)) * INV_SR;   /* half the key */
+    v->famt = p->fenv * e->modamt;
+    v->fenv = 1.0f;
+    v->fcoef = pl_t60coef(p->ndec * mr, SR * 0.125f);
+    v->k = 1.0f / (p->nq < 0.5f ? 0.5f : p->nq);
+    v->fmode = p->fmode;
+    v->ic1 = v->ic2 = 0.0f;
+    v->ctr = 0;
+
+    v->xidx = e->xfm;
+    v->xphase = 0.0f;
+    v->xinc = tgt * 2.76f;
+    if (v->xinc > 0.45f) v->xinc = 0.45f;
+
+    v->go = e->vol * 0.8f;
+    v->gn = 0.0f;
+    voice_out(v, p, e);
 }
 
 /* PolyBLEP residual for a unit step at phase t (0..1), increment dt */
@@ -342,10 +419,145 @@ void noise_pass(voice_t *v, float *out, int n, const int fmode, const int add)
     v->natt = natt; v->clapn = clapn; v->clapctr = clapctr;
 }
 
-static void voice_core(voice_t *v, float *out, int n)
+/* The four machines. Each runs into the same saturated filter and amp; the filter envelope (F.DECAY) also
+ * moves the timbre inside the machine (the sync's ratio, the tone's index), so a note opens and settles.
+ * All drift a little (a slow random walk, about 2 cents), as two analogue oscillators would. */
+static inline __attribute__((always_inline))
+void synth_pass(voice_t *v, float *out, int n, const int sw)
+{
+    const int fmode = v->fmode;
+    const float tgt = v->tgt, gcoef = v->gcoef, det = v->det, c = v->color, sub = v->sub, nmix = v->nmix;
+    const float xidx = v->xidx, xinc = v->xinc, oatkinc = v->oatkinc, ocoef = v->ocoef, go = v->go, k = v->k;
+    const float fbase = v->fbase, famt = v->famt, fcoef = v->fcoef;
+    /* DUAL: the second saw comes in up to half the colour, the sync voice past it */
+    const float dmix = c < 0.5f ? c * 2.0f : 1.0f, smix = c > 0.5f ? (c - 0.5f) * 2.0f : 0.0f;
+    const float dnorm = 1.0f / (1.0f + 0.55f * dmix);
+    /* PULSE: width from the colour, its own slow PWM; BITS: tri to pulse, then the crumble */
+    const float pw0 = 0.5f - 0.36f * c;
+    const float bpw = c < 0.6f ? 0.5f : c < 0.8f ? 0.25f : 0.125f, bsteps = (float)(int)(32.0f - 26.0f * c), binv = 1.0f / bsteps;
+    float phase = v->phase, ph2 = v->ph2, ph3 = v->ph3, subph = v->subph, inc = v->inc, oenv = v->oenv, xphase = v->xphase;
+    float a1 = v->a1, a2 = v->a2, a3 = v->a3, ic1 = v->ic1, ic2 = v->ic2, fenv = v->fenv;
+    float drift = v->drift, lfo = v->lfo, mfb = v->mfb;
+    float dr = 1.0f + drift, ratio = 1.0f, idx1 = 0.0f, idx2 = 0.0f, pw = pw0;
+    uint32_t ctr = v->ctr;
+    int oatt = v->oatt, i;
+    const int xon = xidx != 0.0f;
+    {   /* the timbre as it stands (a pass can start between two updates) */
+        float te = 0.35f + 0.65f * fenv;
+        ratio = 1.0f + smix * 6.0f * te;
+        pw = pw0 + 0.08f * pl_fsin01(lfo);
+        idx1 = c * 1.25f * te;
+        idx2 = (c > 0.55f ? (c - 0.55f) * 1.6f : 0.0f) * te * te;
+    }
+    for (i = 0; i < n; i++) {
+        float pm = 0.0f, o, t, v1, v2, v3, y, ii;
+        if ((ctr & 7u) == 0u) {                    /* every 8 samples: filter, drift, the machine's timbre */
+            float fc = fbase * pl_exp2f(famt * fenv), g, te = 0.35f + 0.65f * fenv;
+            if (fc > 0.42f) fc = 0.42f;
+            if (fc < 0.0007f) fc = 0.0007f;
+            g = pl_tanf(PL_PI * fc);
+            a1 = 1.0f / (1.0f + g * (g + k));
+            a2 = g * a1;
+            a3 = g * a2;
+            fenv *= fcoef;
+            drift = drift * 0.9995f + white() * 0.00004f;
+            dr = 1.0f + drift;
+            if (sw == 0) ratio = 1.0f + smix * 6.0f * te;
+            if (sw == 1) {
+                lfo += 0.00011f;                   /* about 0.6 hz */
+                if (lfo >= 1.0f) lfo -= 1.0f;
+                pw = pw0 + 0.08f * pl_fsin01(lfo);
+            }
+            if (sw == 2) {
+                idx1 = c * 1.25f * te;
+                idx2 = (c > 0.55f ? (c - 0.55f) * 1.6f : 0.0f) * te * te;
+            }
+        }
+        ctr++;
+        if (gcoef > 0.0f) inc = tgt + (inc - tgt) * gcoef;
+        ii = inc * dr;
+        if (xon) {
+            pm = xidx * pl_fsin01(xphase);
+            xphase += xinc;
+            if (xphase >= 1.0f) xphase -= 1.0f;
+        }
+        t = pm != 0.0f ? pl_wrap01(phase + pm) : phase;
+        if (sw == 0) {                             /* DUAL: two saws, then a resonant sync voice */
+            float i2 = ii * det;
+            o = 2.0f * t - 1.0f - polyblep(t, ii);
+            o = (o + dmix * (2.0f * ph2 - 1.0f - polyblep(ph2, i2))) * dnorm;
+            ph2 += i2;
+            if (ph2 >= 1.0f) ph2 -= 1.0f;
+            if (smix > 0.0f) o = o * (1.0f - 0.75f * smix) + smix * 1.3f * pl_fsin01(pl_wrap01(t * ratio)) * (1.0f - t);
+        } else if (sw == 1) {                      /* PULSE: two, a few cents apart, both breathing */
+            float i2 = ii * det, t2 = t - pw, u2 = ph2 - (1.0f - pw);
+            if (t2 < 0.0f) t2 += 1.0f;
+            if (u2 < 0.0f) u2 += 1.0f;
+            o = (t < pw ? 1.0f : -1.0f) + polyblep(t, ii) - polyblep(t2, ii);
+            o += 0.7f * ((ph2 < 1.0f - pw ? 1.0f : -1.0f) + polyblep(ph2, i2) - polyblep(u2, i2));
+            o *= 0.6f;
+            ph2 += i2;
+            if (ph2 >= 1.0f) ph2 -= 1.0f;
+        } else if (sw == 2) {                      /* TONE: a sine, a fed-back modulator, a bright one at 3 */
+            float m = pl_fsin01(pl_wrap01(t + 0.18f * c * mfb));
+            float m2 = idx2 > 0.0f ? pl_fsin01(ph3) : 0.0f;
+            mfb = m;
+            o = pl_fsin01(pl_wrap01(t + idx1 * m + idx2 * m2));
+            ph3 += ii * 3.0f;
+            if (ph3 >= 1.0f) ph3 -= 1.0f;
+        } else {                                   /* BITS: a 4-bit triangle, a stepped pulse, fewer steps per cycle */
+            float tq = pl_floorf(t * bsteps) * binv, x = tq + 0.25f, q;
+            if (x >= 1.0f) x -= 1.0f;
+            x -= 0.5f;
+            q = pl_floorf((1.0f - 4.0f * (x < 0.0f ? -x : x)) * 7.5f + 0.5f) * (1.0f / 7.5f);
+            o = c < 0.4f ? q : (c < 0.55f ? 0.5f * q + 0.4f * (tq < bpw ? 1.0f : -1.0f) : (tq < bpw ? 0.8f : -0.8f));
+        }
+        if (sub > 0.0f) {
+            float s = pl_fsin01(subph);
+            o += sub * (sw == 3 ? (s < 0.0f ? -0.7f : 0.7f) : s);
+            subph += ii * 0.5f;
+            if (subph >= 1.0f) subph -= 1.0f;
+        }
+        if (nmix > 0.0f) o += nmix * white();
+        phase += ii;
+        if (phase >= 1.0f) phase -= 1.0f;
+        o = pl_ftanh(o * 1.25f);                   /* into the filter warm */
+        v3 = o - ic2;
+        v1 = a1 * ic1 + a2 * v3;
+        v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+        y = fmode == 0 ? v2 : (fmode == 1 ? v1 : o - k * v1 - v2);
+        if (oatt) {
+            oenv += oatkinc;
+            if (oenv >= 1.0f) { oenv = 1.0f; oatt = 0; }
+        } else {
+            oenv *= ocoef;
+        }
+        out[i] = y * oenv * go;
+    }
+    v->phase = phase; v->ph2 = ph2; v->ph3 = ph3; v->subph = subph; v->inc = inc; v->oenv = oenv; v->oatt = oatt;
+    v->xphase = xphase; v->a1 = a1; v->a2 = a2; v->a3 = a3; v->ic1 = ic1 + 1e-20f; v->ic2 = ic2; v->fenv = fenv;
+    v->drift = drift; v->lfo = lfo; v->mfb = mfb;
+    v->ctr = ctr;
+}
+
+PL_HOT static void voice_post(voice_t *v, float *out, int n);
+PL_HOT static void voice_core(voice_t *v, float *out, int n)
 {
     const int oscon = v->go > 0.0f, noiseon = v->gn > 0.0f;
     int i;
+    if (v->wave == PL_SYNTH) {
+        switch (v->sw) {                         /* the wave a constant: each case its own tight loop */
+        case 0: synth_pass(v, out, n, 0); break;
+        case 1: synth_pass(v, out, n, 1); break;
+        case 2: synth_pass(v, out, n, 2); break;
+        default: synth_pass(v, out, n, 3); break;
+        }
+        voice_post(v, out, n);
+        if (!v->oatt && v->oenv * v->go < VOICE_OFF) v->active = 0;
+        return;
+    }
     if (oscon) {
         switch (v->mmode * 3 + v->wave) {      /* constants: each case is its own tight loop */
         case 0: osc_pass(v, out, n, 0, 0); break;
@@ -373,6 +585,16 @@ static void voice_core(voice_t *v, float *out, int n)
     } else if (!oscon) {
         for (i = 0; i < n; i++) out[i] = 0.0f;
     }
+    voice_post(v, out, n);
+    if (noiseon && !v->natt && v->clapn == 0 && v->nenv * v->gn < VOICE_OFF) v->gn = 0.0f;
+    if (oscon && !v->oatt && v->oenv * v->go < VOICE_OFF) v->go = 0.0f;
+    if (!v->oatt && !v->natt && v->clapn == 0 && v->oenv * v->go < VOICE_OFF && v->nenv * v->gn < VOICE_OFF)
+        v->active = 0;
+}
+
+PL_HOT static void voice_post(voice_t *v, float *out, int n)   /* drive, then eq */
+{
+    int i;
     if (v->drive > 0.0f) {
         const float drive = v->drive, comp = v->comp;
         for (i = 0; i < n; i++) out[i] = pl_ftanh(out[i] * drive) * comp;
@@ -389,15 +611,11 @@ static void voice_core(voice_t *v, float *out, int n)
         }
         v->z1 = z1 + 1e-20f; v->z2 = z2;
     }
-    if (noiseon && !v->natt && v->clapn == 0 && v->nenv * v->gn < VOICE_OFF) v->gn = 0.0f;
-    if (oscon && !v->oatt && v->oenv * v->go < VOICE_OFF) v->go = 0.0f;
-    if (!v->oatt && !v->natt && v->clapn == 0 && v->oenv * v->go < VOICE_OFF && v->nenv * v->gn < VOICE_OFF)
-        v->active = 0;
 }
 
 static float vtmp[BLK];
 
-static void voice_render(voice_t *v, float *L, float *R, int n)
+PL_HOT static void voice_render(voice_t *v, float *L, float *R, int n)
 {
     const float gl = v->gl, gr = v->gr;
     int i;
@@ -493,6 +711,8 @@ static uint32_t ec_d PL_POOL, ec_o PL_POOL;          /* the delay now, and the o
 static float ec_x PL_POOL;                           /* the fade: 0..1 (1: none) */
 static float ec_dub PL_POOL, ec_hp PL_POOL;          /* DUB (bank B): how much, its low cut */
 static volatile float fb_v[16] PL_POOL;
+#define EC_MONO 0.45f   /* a long time (no room for the right tap): the repeat on both sides, each from one
+                        * line. As loud as the ping-pong (2.0.0: about 5 dB louder above 3/16 at 120 BPM) */
 #define EC_RD(w, dd) ((float)ec_buf[(w) >= (dd) ? (w) - (dd) : (w) + ECN - (dd)] * (1.0f / EC_SCALE))
 
 /* ---- spew (1.1, in the spirit of Dedalus): a short feedback delay at half rate, 16 bit, with a dark
@@ -551,6 +771,11 @@ static float rv_lp[RV_N], rv_g[RV_N];
 static float rv_ap1[AP1], rv_ap2[AP2];
 static int rv_p1, rv_p2;
 static float rv_sm, rv_hp, rv_hpx, rv_acc, rv_l0, rv_r0, rv_l1, rv_r1, rv_decay_for = -1.0f;
+static float rv_mph[RV_N] PL_POOL;                 /* SPACE (2.2): the lines' slow wobble */
+static int rv_space_for PL_POOL;                   /* (0 ROOM, 1 SPACE; the decay is set again on any change) */
+static int rv_mode PL_POOL;                        /* the mode the lines hold now (1 + space; 0 empty): a change clears them */
+static float rv_lpi PL_POOL;                       /* SPACE: the input's low-pass before the quarter rate */
+static float rv_h2 PL_POOL, rv_h2x PL_POOL;        /* SPACE: the low cut's second pole */
 static int rv_tick;
 /* FILTER and CRUSH on some tracks only (PlayLoop FM BT): their tracks (0: the bus), their state on each */
 static volatile uint8_t fx_fsc PL_POOL, fx_csc PL_POOL;
@@ -560,13 +785,14 @@ static uint8_t tf_mode[ENG_NCH] PL_POOL;
 static uint32_t sp_tail PL_POOL;                   /* SPACE (bank B): its tail still ringing */
 static float sp_amt PL_POOL, sp_dec PL_POOL, sp_in PL_POOL;
 
-static void rv_set_decay(float amt)                /* RT60 0.4 .. 3.4 s with the amount */
+static void rv_set_decay(float amt, int space)     /* RT60 0.4 .. 3.4 s with the amount; SPACE 3 .. 25 s */
 {
-    float rt = 0.4f + amt * amt * 3.0f, sr2 = SR * 0.5f;
+    float rt = space ? 3.0f + amt * amt * 22.0f : 0.4f + amt * amt * 3.0f, sr2 = SR * (space ? 0.25f : 0.5f);
     int i;
     for (i = 0; i < RV_N; i++)                     /* g = 10^(-3 len / (rt sr)) */
         rv_g[i] = pl_exp2f(-3.0f * 3.3219281f * (float)rv_len[i] / (rt * sr2));
     rv_decay_for = amt;
+    rv_space_for = space;
 }
 
 static inline float allpass(float *buf, int *pos, int len, float x, float g)
@@ -580,6 +806,20 @@ static inline float allpass(float *buf, int *pos, int len, float x, float g)
 
 /* compressor */
 static float c_env, c_gain = 1.0f, c_target = 1.0f;
+static float c_sd PL_POOL, c_ss PL_POOL, c_rat = 1.0f;           /* the compressor hears the drums: their share of the mix (2.2) */
+static float dr_xl PL_POOL, dr_xr PL_POOL, dr_gl PL_POOL, dr_gr PL_POOL;         /* drive: the last input and its antiderivative, per side */
+static float dr_l1 PL_POOL, dr_l2 PL_POOL, dr_r1 PL_POOL, dr_r2 PL_POOL;         /* drive: the last two outputs, for the top-end lift */
+static float dr_pl PL_POOL, dr_pr PL_POOL, dr_ql PL_POOL, dr_qr PL_POOL;         /* drive: the bass taken out before, put back after */
+static float c_hl PL_POOL, c_hxl PL_POOL, c_hr PL_POOL, c_hxr PL_POOL;          /* compressor: its ears' low cut */
+/* the antiderivative of pl_ftanh: x^2/18 + 4/3 ln(1 + x^2/3) inside +-3, |x| + c beyond (continuous, as is
+ * its slope); the drive takes the slope between two samples of it, which keeps its overtones from folding */
+static inline float drive_G(float x)
+{
+    float ax = pl_absf(x), x2;
+    if (ax >= 3.0f) return ax - 0.65160977f;
+    x2 = x * x;
+    return x2 * (1.0f / 18.0f) + 0.92419624f * pl_log2f(1.0f + x2 * (1.0f / 3.0f));   /* 4/3 ln 2 */
+}
 
 /* the safety net (1.1): should a value ever turn into NaN or infinity (an unstable filter), every state
  * that feeds back is cleared, so the engine heals within one block instead of staying silent */
@@ -605,6 +845,12 @@ static void panic_reset(void)
     pl_memset(rv_lp, 0, sizeof rv_lp);
     rv_sm = rv_hp = rv_hpx = rv_acc = rv_l0 = rv_r0 = rv_l1 = rv_r1 = 0.0f;
     c_env = 0.0f; c_gain = c_target = 1.0f;
+    /* (2.2) the states added since: one NaN left in any of them would be back in the next block, for good */
+    rv_lpi = rv_h2 = rv_h2x = 0.0f; rv_mode = 0;
+    dr_xl = dr_xr = dr_gl = dr_gr = dr_l1 = dr_l2 = dr_r1 = dr_r2 = 0.0f;
+    dr_pl = dr_pr = dr_ql = dr_qr = 0.0f;
+    c_hl = c_hxl = c_hr = c_hxr = 0.0f;
+    pl_memset(tk_gl, 0, sizeof tk_gl); pl_memset(tk_gr, 0, sizeof tk_gr);
 }
 
 /* ------------------------------------------------------------ morph and tone */
@@ -613,11 +859,13 @@ static void morph_patch(patch_t *o, const patch_t *a, const patch_t *b, float t)
 {
     const patch_t *h = t < 0.5f ? a : b;
     float af, bf;
+    if ((a->wave == PL_SYNTH) != (b->wave == PL_SYNTH)) { *o = *h; return; }   /* a drum and a synth: the half way */
+    o->fenv = pl_lerpf(a->fenv, b->fenv, t);
     o->wave = h->wave; o->mmode = h->mmode; o->fmode = h->fmode; o->nshape = h->nshape;
     o->freq = pl_lerplog(a->freq, b->freq, t);
     o->oatk = pl_lerpf(a->oatk, b->oatk, t);
     o->odec = pl_lerplog(a->odec, b->odec, t);
-    o->mrate = pl_lerplog(a->mrate, b->mrate, t);
+    o->mrate = a->wave == PL_SYNTH ? pl_lerpf(a->mrate, b->mrate, t) : pl_lerplog(a->mrate, b->mrate, t);
     o->mamt = pl_lerpf(a->mamt, b->mamt, t);
     o->nfreq = pl_lerplog(a->nfreq, b->nfreq, t);
     o->nq = pl_lerpf(a->nq, b->nq, t);
@@ -636,6 +884,12 @@ static void morph_patch(patch_t *o, const patch_t *a, const patch_t *b, float t)
 static void tone_patch(patch_t *o, float t)        /* bright opens the noise filter, adds bite */
 {
     t = pl_clampf(t, -1.0f, 1.0f);
+    if (o->wave == PL_SYNTH) {                     /* a synth: the filter, two octaves either way */
+        o->nfreq *= pl_exp2f(t * 2.0f);
+        if (o->eqfreq > 0.0f) o->eqfreq *= pl_exp2f(t);
+        if (t > 0.0f) o->dist = pl_minf(1.0f, o->dist + t * 0.15f);
+        return;
+    }
     o->nfreq *= pl_exp2f(t * 1.5f);
     if (o->eqfreq > 0.0f) o->eqfreq *= pl_exp2f(t);
     o->mamt *= 1.0f + 0.5f * t;
@@ -644,17 +898,43 @@ static void tone_patch(patch_t *o, float t)        /* bright opens the noise fil
     if (o->dist > 1.0f) o->dist = 1.0f;
 }
 
+/* an LFO on a synth's own value (2.2): v -1..1 across the value's whole range */
+static void synth_mod(patch_t *o, int k, float v)
+{
+    switch (k) {
+    case 0: o->mmode = (uint8_t)pl_clampi((int)((float)o->mmode + v * 3.0f + (v < 0.0f ? -0.5f : 0.5f)), 0, 3); break;
+    case 1: o->mrate = pl_clampf(o->mrate + v, 0.0f, 1.0f); break;
+    case 2: o->mamt = pl_clampf(o->mamt + v, 0.0f, 1.0f); break;
+    case 3: o->mix = pl_clampf(o->mix + v, 0.0f, 1.0f); break;
+    case 4: o->natk = pl_clampf(o->natk + v * 0.5f, 0.0f, 1.0f); break;
+    case 5: o->nq = pl_clampf(o->nq * pl_exp2f(v * 3.0f), 0.5f, 12.0f); break;
+    case 6: o->fenv = pl_clampf(o->fenv + v * 5.0f, -4.0f, 6.0f); break;
+    default: o->dist = pl_clampf(o->dist + v * 0.6f, 0.0f, 1.0f); break;
+    }
+}
+
 static void fire_event(const eng_event_t *e)
 {
     patch_t p;
     if (e->kind == 1) { duck = 0.2f; return; }
     if (e->ch >= ENG_NCH || e->snd >= ENG_NSND || e->bank >= ENG_NBANK) return;
     kit_get(&p, e->bank, e->ch, e->snd);
+    if (e->smk && p.wave == PL_SYNTH) {            /* the LFOs on the synth's own values: this note */
+        if (e->smk & 15) synth_mod(&p, (e->smk & 15) - 1, (float)e->smv[0] / 100.0f);
+        if (e->smk >> 4) synth_mod(&p, (e->smk >> 4) - 1, (float)e->smv[1] / 100.0f);
+    }
     if ((e->mamt > 0.001f && e->mto != e->snd) || e->tone != 0.0f) {
         patch_t t = p;
         if (e->mamt > 0.001f && e->mto != e->snd && e->mto < ENG_NSND) {
             patch_t b;
             kit_get(&b, e->bank, e->ch, e->mto);
+            if (p.wave == PL_SYNTH && b.wave != PL_SYNTH) {   /* a synth towards a drum: towards its own open take */
+                b = p;
+                b.nfreq = pl_minf(p.nfreq * 2.5f, 16000.0f);
+                b.mrate = pl_minf(p.mrate + 0.3f, 1.0f);
+                b.dist = pl_minf(p.dist + 0.2f, 1.0f);
+                b.fenv = pl_minf(p.fenv + 1.0f, 6.0f);
+            }
             morph_patch(&t, &p, &b, e->mamt > 1.0f ? 1.0f : e->mamt);
         }
         if (e->tone != 0.0f) tone_patch(&t, e->tone);
@@ -1115,6 +1395,7 @@ static void render_block(float *outl, float *outr, int n)
         fic1l = fic2l = fic1r = fic2r = 0.0f;
     }
     for (i = 0; i < n; i++) kl[i] = kr[i] = ml[i] = mr[i] = vk[i] = 0.0f;
+    c_sd = c_ss = 0.0f;
 
     while (pos < n) {                              /* voices, split at each event's sample */
         int next = n;
@@ -1143,8 +1424,8 @@ static void render_block(float *outl, float *outr, int n)
                 continue;
             }
             for (j = 0; j < m; j++) st_l[j] = st_r[j] = 0.0f;
-            if (tails[c].active) voice_render(&tails[c], st_l, st_r, m);
-            if (voices[c].active) voice_render(&voices[c], st_l, st_r, m);
+            if (tails[c].active) PL_FAR(voice_render)(&tails[c], st_l, st_r, m);
+            if (voices[c].active) PL_FAR(voice_render)(&voices[c], st_l, st_r, m);
             if (fmode && ((fx_fsc >> c) & 1u)) {   /* FILTER on this track only (PlayLoop FM BT) */
                 float *q = tf_s[c];
                 if (fmode == 1 && tf_mode[c] != 1) { q[0] = q[2] = 0.0f; q[1] = st_l[0]; q[3] = st_r[0]; }
@@ -1170,6 +1451,7 @@ static void render_block(float *outl, float *outr, int n)
             }
             {
             float cl = tk_gl[c], cr = tk_gr[c];
+            const int syn = voices[c].wave == PL_SYNTH;
             for (j = 0; j < m; j++) {
                 float l, r, a;
                 cl += (gl - cl) * 0.004f;          /* (about 6 ms) */
@@ -1181,6 +1463,7 @@ static void render_block(float *outl, float *outr, int n)
                 dv[pos + j] += (l + r) * snd;
                 if (a > pk) pk = a;
                 if (stem) sm[j] = (st_l[j] + st_r[j]) * 0.5f * g;
+                if (syn) c_ss += a; else c_sd += a;
             }
             tk_gl[c] = cl; tk_gr[c] = cr;
             }
@@ -1192,7 +1475,7 @@ static void render_block(float *outl, float *outr, int n)
     tempo = fx_tempo < 30.0f ? 30.0f : fx_tempo;
     drv = pl_clampf(mx_drive, 0.0f, 1.0f);
     cmp = pl_clampf(mx_comp, 0.0f, 1.0f);
-    vamt = pl_clampf(mx_verb, 0.0f, 1.0f);
+    vamt = pl_clampf(pl_absf(mx_verb), 0.0f, 1.0f);   /* below zero: SPACE */
     step = fx_step < 1000.0f ? 1000.0f : fx_step;
 
     {   /* bus: kick dry, everything else ducked by the kick */
@@ -1296,12 +1579,14 @@ static void render_block(float *outl, float *outr, int n)
             yd = EC_RD(w, ec_d);
             yr = ppn ? EC_RD(w, 2u * ec_d) : yd;
             fb = yr * (ppn ? 0.3025f : 0.55f);
-            yr *= ppn ? 0.55f : 1.0f;
+            yr *= ppn ? 0.55f : EC_MONO;
+            yd *= ppn ? 1.0f : EC_MONO;
             if (x < 1.0f) {                        /* fading: the old time too */
                 int ppo = 2u * ec_o <= ECN - 2u;
                 float od = EC_RD(w, ec_o), orr = ppo ? EC_RD(w, 2u * ec_o) : od;
                 float ofb = orr * (ppo ? 0.3025f : 0.55f);
-                orr *= ppo ? 0.55f : 1.0f;
+                orr *= ppo ? 0.55f : EC_MONO;
+                od *= ppo ? 1.0f : EC_MONO;
                 yd = od + (yd - od) * x;
                 yr = orr + (yr - orr) * x;
                 fb = ofb + (fb - ofb) * x;
@@ -1401,47 +1686,159 @@ static void render_block(float *outl, float *outr, int n)
         sp_in += (((mask & FXE_SPACE) ? 1.0f : 0.0f) - sp_in) * 0.2f;
         if (sp_tail && sp_amt > vamt) vamt = sp_amt;
     }
-    if (vamt > 0.0f || rv_sm > 0.0005f) {          /* reverb: FDN at half rate, stereo */
+    if (drv > 0.001f) {                            /* drive: antiderivative anti-aliasing (ADAA, first order) */
+        float gi = (1.0f + drv * 7.0f) * 0.5f;
+        float dout = 1.0f / pl_ftanh(gi) * (1.0f + drv * 0.15f);
+        float xl = dr_xl, xr = dr_xr, gl = dr_gl, gr = dr_gr, l1 = dr_l1, l2 = dr_l2, r1 = dr_r1, r2 = dr_r2;
+        float pl = dr_pl, pr = dr_pr, ql = dr_ql, qr = dr_qr;
+        const float ea = 0.1f;                    /* the slope between samples dulls the top (cos(pi f / fs)): */
+        /* (2.2) the bass goes in 8 dB lower and is lifted back after: kick and bass keep their weight, but no longer
+         * intermodulate with everything above them (the mush of a driven mix); the top saturates as before */
+        const float bk = 0.0214f * 44100.0f * INV_SR, ba = 0.6f;   /* ~150 Hz */
+        for (i = 0; i < n; i++) {                  /* a 3-tap lift puts it back to about 12 kHz */
+            float a, b, ga, gb, da, db, l, r, h;
+            pl += bk * (L[i] - pl); pr += bk * (R[i] - pr);
+            a = (L[i] - ba * pl) * gi; b = (R[i] - ba * pr) * gi;
+            ga = drive_G(a); gb = drive_G(b); da = a - xl; db = b - xr;
+            l = (da > 1e-3f || da < -1e-3f) ? (ga - gl) / da : pl_ftanh(0.5f * (a + xl));
+            r = (db > 1e-3f || db < -1e-3f) ? (gb - gr) / db : pl_ftanh(0.5f * (b + xr));
+            xl = a; xr = b; gl = ga; gr = gb;
+            h = pl_absf(a) - pl_absf(l);
+            L[i] = ((1.0f + 2.0f * ea) * l1 - ea * (l + l2)) * dout + ba * ql;   /* the bass back: 1 / (1 - ba LP) */
+            R[i] = ((1.0f + 2.0f * ea) * r1 - ea * (r + r2)) * dout + ba * qr;
+            ql += bk * (L[i] - ql); qr += bk * (R[i] - qr);
+            l2 = l1; l1 = l; r2 = r1; r1 = r;
+            if (h > pk_heat) pk_heat = h;
+        }
+        dr_xl = xl; dr_xr = xr; dr_gl = gl; dr_gr = gr; dr_l1 = l1; dr_l2 = l2; dr_r1 = r1; dr_r2 = r2;
+        dr_pl = pl; dr_pr = pr; dr_ql = ql; dr_qr = qr;
+    } else {
+        dr_xl = dr_xr = dr_gl = dr_gr = dr_l1 = dr_l2 = dr_r1 = dr_r2 = 0.0f;
+        dr_pl = dr_pr = dr_ql = dr_qr = 0.0f;
+    }
+
+    if (cmp > 0.001f) {                            /* stereo-linked compressor */
+        float thr = 1.0f - cmp * 0.7f, ex = 1.0f - 1.0f / (1.5f + cmp * 6.5f), make;
+        float env = c_env, gain = c_gain, tgt = c_target;
+        const float ka = 0.0075f * 44100.0f * INV_SR, kr2 = 0.00016f * 44100.0f * INV_SR, kg = 0.02f * 44100.0f * INV_SR;
+        float rat = c_rat;
+        if (c_sd + c_ss > 1e-6f) {                 /* drums only: 1, exactly as before the synths */
+            float t = c_sd / (c_sd + c_ss);
+            rat += (t - rat) * (t < rat ? 0.6f : 0.15f);
+        }
+        c_rat = rat;
+        /* its make-up is the drum bus's: the synths' share of the mix does not push the output clip. (2.2) The make-up
+         * is what the curve takes from a full-scale peak, plus 1 dB: before, it gave up to 4 dB more than that and
+         * pushed the mix into the soft clip (the mush with COMP and DRIVE up) */
+        make = 1.0f + (pl_exp2f(-ex * pl_log2f(thr)) * 1.12f - 1.0f) * rat;
+        {
+        float hl = c_hl, hxl = c_hxl, hr = c_hr, hxr = c_hxr;
+        const float hc = 1.0f - 0.0128f * 44100.0f * INV_SR;   /* its ears cut below ~90 Hz: a sub no longer pumps the mix */
+        for (i = 0; i < n; i++) {
+            float al, ar, a, g;
+            hl = hc * (hl + L[i] - hxl); hxl = L[i];
+            hr = hc * (hr + R[i] - hxr); hxr = R[i];
+            al = pl_absf(hl) * rat; ar = pl_absf(hr) * rat;
+            a = al > ar ? al : ar;
+            env += (a - env) * (a > env ? ka : kr2);          /* 3 ms / 140 ms */
+            if ((i & 15) == 0)
+                tgt = env > thr ? pl_exp2f(ex * pl_log2f(thr / env)) : 1.0f;
+            gain += (tgt - gain) * kg;
+            g = gain * make;
+            L[i] *= g;
+            R[i] *= g;
+            if (1.0f - gain > pk_gr) pk_gr = 1.0f - gain;
+        }
+        c_hl = hl; c_hxl = hxl; c_hr = hr; c_hxr = hxr;
+        }
+        c_env = env; c_gain = gain; c_target = tgt;
+    } else {
+        c_gain = 1.0f;
+    }
+
+    /* the reverb (2.2: after drive and compressor, a return as on a desk): its tail is neither crushed by the drive
+     * nor pumped by the compressor, and a full SPACE no longer turns the whole mix to mush through them. Tape stop
+     * and reverse come after it, so they still take the tail along */
+    if (vamt > 0.0f || rv_sm > 0.0005f) {          /* reverb: FDN at half rate (SPACE: a quarter), stereo */
         float sm = rv_sm, acc = rv_acc, l0 = rv_l0, r0 = rv_r0, l1 = rv_l1, r1 = rv_r1;
-        float hp = rv_hp, hpx = rv_hpx, wet;
-        int ph = rv_tick, spc = sp_tail != 0;
+        float hp = rv_hp, hpx = rv_hpx, lpi = rv_lpi, h2 = rv_h2, h2x = rv_h2x, wet, damp, apg, hpc, inmix, irate, dry;
+        int ph = rv_tick, space = mx_verb < 0.0f, rate, j, io[RV_N];
+        float fr[RV_N];
+        int spc = sp_tail != 0;            /* ROOM (bank B) held or ringing: the whole bus in, its own decay */
         int sends = !spc && (tk_send[0] & tk_send[1] & tk_send[2] & tk_send[3]) != 255;
-        if (sm == 0.0f) {                          /* from silence: no frozen old tail */
+        if (sm == 0.0f || rv_mode != 1 + space) {  /* from silence, or the other mode: no old tail (at another rate) */
             pl_memset(rv_line, 0, sizeof rv_line);
             pl_memset(rv_ap1, 0, sizeof rv_ap1);
             pl_memset(rv_ap2, 0, sizeof rv_ap2);
             pl_memset(rv_lp, 0, sizeof rv_lp);
-            l0 = r0 = l1 = r1 = acc = hp = hpx = 0.0f;
+            l0 = r0 = l1 = r1 = acc = hp = hpx = lpi = h2 = h2x = 0.0f;
+            ph = 0;
+            rv_mode = 1 + space;
         }
-        if (pl_absf(rv_decay_for - (spc ? sp_dec : vamt)) > 0.01f) rv_set_decay(spc ? sp_dec : vamt);
-        wet = 0.9f;
+        /* SPACE (2.2): the same lines run at a quarter of the rate, so each is twice as long (94 .. 163 ms): a hall,
+         * not a room. A long tail (up to 25 s), a dense start, the lines wobbling a few samples (no metal ring), the
+         * low end kept out, and turned up the dry signal steps back: the notes sink into the wash. No extra memory,
+         * and half the work of ROOM. */
+        rate = space ? 4 : 2;
+        irate = space ? 0.25f : 0.5f;
+        damp = space ? 0.5f : 0.55f;
+        apg = space ? 0.75f : 0.6f;
+        hpc = space ? 0.853f : 0.976f;             /* low cut ~170 Hz; SPACE 400 Hz at 12 dB an octave (two poles) */
+        inmix = space ? 0.5f : 0.35f;
+        if (pl_absf(rv_decay_for - (spc ? sp_dec : vamt)) > 0.01f || rv_space_for != space) rv_set_decay(spc ? sp_dec : vamt, space);
+        wet = space ? 1.2f + 1.6f * sm : 0.9f;
+        if (space) {                               /* the wobble: 1 .. 9 samples early, 0.1 .. 0.25 Hz, once a block */
+            for (j = 0; j < RV_N; j++) {
+                float mp = rv_mph[j] + 0.0000095f * (float)(j + 2) * (float)n * irate, tri, off;
+                if (mp >= 1.0f) mp -= 1.0f;
+                rv_mph[j] = mp;
+                tri = mp < 0.5f ? mp * 2.0f : 2.0f - mp * 2.0f;
+                off = 1.0f + tri * 8.0f;
+                io[j] = (int)off;
+                fr[j] = 1.0f - (off - (float)io[j]);
+            }
+        } else {
+            for (j = 0; j < RV_N; j++) { io[j] = 0; fr[j] = 1.0f; }
+        }
+        dry = 1.0f - 0.5f * sm * sm;               /* SPACE full: the dry signal 6 dB down */
         for (i = 0; i < n; i++) {
-            acc += sends ? vk[i] : (L[i] + R[i]) * (spc ? sp_in + (mx_verb > 0.0f ? 1.0f - sp_in : 0.0f) : 1.0f);   /* all sends full: the bus as before (with its effects) */
-            if (++ph >= 2) {                       /* everything slow runs here, at SR / 2 */
+            float src = sends ? vk[i] : (L[i] + R[i]) * (spc ? sp_in + (mx_verb != 0.0f ? 1.0f - sp_in : 0.0f) : 1.0f);   /* all sends full: the bus as before (with its effects) */
+            if (space) { lpi += 0.4f * (src - lpi); src = lpi; }   /* (~3 kHz: nothing above the quarter rate's reach) */
+            acc += src;
+            if (++ph >= rate) {                    /* everything slow runs here */
                 float in, x, d[RV_N], s, y[RV_N];
-                int j;
                 ph = 0;
-                sm += (vamt - sm) * 0.004f;
-                in = acc * 0.25f;
+                sm += (vamt - sm) * 0.004f * (float)rate * 0.5f;
+                dry = 1.0f - 0.5f * sm * sm;
+                in = acc * 0.5f * irate;
                 acc = 0.0f;
-                hp = 0.976f * (hp + in - hpx);     /* low cut ~170 Hz: no muddy kick tails */
+                hp = hpc * (hp + in - hpx);        /* no muddy kick tails */
                 hpx = in;
-                x = allpass(rv_ap1, &rv_p1, AP1, hp, 0.6f);
-                x = allpass(rv_ap2, &rv_p2, AP2, x, 0.6f);
+                x = hp;
+                if (space) {                       /* SPACE: no bass in the hall at all, the low mids thinned */
+                    h2 = hpc * (h2 + x - h2x);
+                    h2x = x;
+                    x = h2;
+                }
+                x = allpass(rv_ap1, &rv_p1, AP1, x, apg);
+                x = allpass(rv_ap2, &rv_p2, AP2, x, apg);
                 s = 0.0f;
                 for (j = 0; j < RV_N; j++) {
-                    float o = (float)rv_line[j][rv_pos[j]] * (1.0f / RV_SCALE);
-                    rv_lp[j] += 0.55f * (o - rv_lp[j]);   /* damping: the tail darkens */
+                    int a2 = rv_pos[j] + io[j], b2;
+                    float o;
+                    if (a2 >= rv_len[j]) a2 -= rv_len[j];
+                    b2 = a2 + 1; if (b2 >= rv_len[j]) b2 -= rv_len[j];
+                    o = ((float)rv_line[j][a2] + ((float)rv_line[j][b2] - (float)rv_line[j][a2]) * (1.0f - fr[j])) * (1.0f / RV_SCALE);
+                    rv_lp[j] += damp * (o - rv_lp[j]);    /* damping: the tail darkens */
                     d[j] = rv_lp[j];
                     s += d[j];
                 }
                 s *= 0.5f;                         /* Householder: y = d - (2/N) sum(d) */
                 for (j = 0; j < RV_N; j++) {
+                    float q;
                     y[j] = (d[j] - s) * rv_g[j];
-                    {
-                        float q = (y[j] + x * 0.35f) * RV_SCALE;
-                        rv_line[j][rv_pos[j]] = (int16_t)(q > 32767.0f ? 32767.0f : q < -32767.0f ? -32767.0f : q);
-                    }
+                    q = (y[j] + x * inmix) * RV_SCALE;
+                    rv_line[j][rv_pos[j]] = (int16_t)(q > 32767.0f ? 32767.0f : q < -32767.0f ? -32767.0f : q);
                     if (++rv_pos[j] >= rv_len[j]) rv_pos[j] = 0;
                 }
                 l0 = l1; r0 = r1;
@@ -1450,16 +1847,18 @@ static void render_block(float *outl, float *outr, int n)
                 if (pl_absf(l1) > pk_verb) pk_verb = pl_absf(l1);
             }
             {
-                float t = ph ? 0.5f : 0.0f;        /* glide between the half-rate outputs */
-                L[i] += l0 + (l1 - l0) * (t + 0.5f);
-                R[i] += r0 + (r1 - r0) * (t + 0.5f);
+                float t = (float)(ph + 1) * irate;     /* glide between the slow outputs */
+                if (space) { L[i] *= dry; R[i] *= dry; }
+                L[i] += l0 + (l1 - l0) * t;
+                R[i] += r0 + (r1 - r0) * t;
             }
         }
-        if (vamt == 0.0f && sm < 0.0005f) sm = 0.0f;
+        if (vamt == 0.0f && sm < 0.0005f) { sm = 0.0f; rv_mode = 0; }
         rv_sm = sm; rv_acc = acc; rv_l0 = l0; rv_r0 = r0; rv_l1 = l1; rv_r1 = r1; rv_tick = ph;
-        rv_hp = hp; rv_hpx = hpx;
+        rv_hp = hp; rv_hpx = hpx; rv_lpi = lpi; rv_h2 = h2; rv_h2x = h2x;
     }
 
+    /* tape stop and reverse (2.2: last, after the reverb): they take the whole sound, the hall's tail included */
     {   /* capture the mix for tape stop and reverse, only while they may be asked for */
         uint32_t cw0 = cap_w;
         int capnow = 1;                            /* (PlayLoop FM BT: always, bank B reads it too) */
@@ -1529,38 +1928,7 @@ static void render_block(float *outl, float *outr, int n)
         }
     }
 
-    fxb_block(L, R, n, mask, step);                /* bank B (PlayLoop FM BT) */
-
-    if (drv > 0.001f) {                            /* drive */
-        float gi = (1.0f + drv * 7.0f) * 0.5f;
-        float dout = 1.0f / pl_ftanh(gi) * (1.0f + drv * 0.15f);
-        for (i = 0; i < n; i++) {
-            float pl = L[i], l = pl_ftanh(pl * gi) * dout, h = pl_absf(pl * gi) - pl_absf(l);
-            L[i] = l;
-            R[i] = pl_ftanh(R[i] * gi) * dout;
-            if (h > pk_heat) pk_heat = h;
-        }
-    }
-
-    if (cmp > 0.001f) {                            /* stereo-linked compressor */
-        float thr = 1.0f - cmp * 0.7f, ex = 1.0f - 1.0f / (1.5f + cmp * 6.5f), make = 1.0f + cmp * 2.4f;
-        float env = c_env, gain = c_gain, tgt = c_target;
-        const float ka = 0.0075f * 44100.0f * INV_SR, kr2 = 0.00016f * 44100.0f * INV_SR, kg = 0.02f * 44100.0f * INV_SR;
-        for (i = 0; i < n; i++) {
-            float al = pl_absf(L[i]), ar = pl_absf(R[i]), a = al > ar ? al : ar, g;
-            env += (a - env) * (a > env ? ka : kr2);          /* 3 ms / 140 ms */
-            if ((i & 15) == 0)
-                tgt = env > thr ? pl_exp2f(ex * pl_log2f(thr / env)) : 1.0f;
-            gain += (tgt - gain) * kg;
-            g = gain * make;
-            L[i] *= g;
-            R[i] *= g;
-            if (1.0f - gain > pk_gr) pk_gr = 1.0f - gain;
-        }
-        c_env = env; c_gain = gain; c_target = tgt;
-    } else {
-        c_gain = 1.0f;
-    }
+    fxb_block(L, R, n, mask, step);                /* bank B (PlayLoop FM BT): after the capture it reads */
 
     if (not_finite(L[n - 1]) || not_finite(R[n - 1]) || not_finite(c_env)) {   /* see panic_reset */
         panic_reset();
@@ -1623,6 +1991,31 @@ void eng_render(float *left, float *right, int n)
 static void make_patch(patch_t *o, int ch, const float *a)
 {
     patch_t p;
+    if (a[0] > 2.5f) {                             /* a synth voice (see PL_SYNTH) */
+        p.wave   = PL_SYNTH;
+        p.freq   = pl_clampf(a[1], 16.0f, 4200.0f);
+        p.oatk   = pl_clampf(a[2], 0.0f, 2.0f);
+        p.odec   = pl_clampf(a[3], 0.01f, 8.0f);
+        p.mmode  = (uint8_t)pl_clampf(a[4], 0, 3);
+        p.mrate  = pl_clampf(a[5], 0.0f, 1.0f);
+        p.mamt   = pl_clampf(a[6], 0.0f, 1.0f);
+        p.fmode  = (uint8_t)pl_clampf(a[7], 0, 2);
+        p.nfreq  = pl_clampf(a[8], 30.0f, 16000.0f);
+        p.nq     = pl_clampf(a[9], 0.5f, 12.0f);
+        p.fenv   = pl_clampf(a[10], -4.0f, 6.0f);
+        p.nshape = 0;
+        p.natk   = pl_clampf(a[11], 0.0f, 1.0f);
+        p.ndec   = pl_clampf(a[12], 0.005f, 4.0f);
+        p.mix    = pl_clampf(a[13], 0.0f, 1.0f);
+        p.dist   = pl_clampf(a[14], 0.0f, 1.0f);
+        p.eqfreq = pl_clampf(a[15], 0.0f, 16000.0f);
+        p.eqgain = pl_clampf(a[16], -18.0f, 18.0f);
+        p.level  = pl_clampf(a[17], 0.0f, 1.5f);
+        p.ngain  = 1.0f;
+        *o = p;
+        return;
+    }
+    p.fenv   = 0.0f;
     p.wave   = (uint8_t)pl_clampf(a[0], 0, 2);
     p.freq   = pl_clampf(a[1], 10.0f, 12000.0f);
     p.oatk   = pl_clampf(a[2], 0.0f, 1.0f);
@@ -1664,9 +2057,16 @@ void eng_init(float sample_rate)
 {
     SR = sample_rate > 8000.0f ? sample_rate : 44100.0f;
     INV_SR = 1.0f / SR;
-    rv_set_decay(0.0f);
+    rv_set_decay(0.0f, 0);
 }
 
+static uint8_t sm_k PL_POOL;
+static int8_t sm_v[2] PL_POOL;
+void eng_synth_mod(int k0, int v0, int k1, int v1)
+{
+    sm_k = (uint8_t)((k0 & 15) | (k1 & 15) << 4);
+    sm_v[0] = (int8_t)v0; sm_v[1] = (int8_t)v1;
+}
 void eng_trigger(int ch, int snd, uint32_t when, float vol, float pitch, float decmul, float modamt,
                  float modrate, float pan, float xfm, float tone, int morph_to, float morph_amt, int bank)
 {
@@ -1680,6 +2080,8 @@ void eng_trigger(int ch, int snd, uint32_t when, float vol, float pitch, float d
     e.pan = pan; e.xfm = xfm; e.tone = tone;
     e.mto = (uint8_t)(morph_to < 0 || morph_to >= ENG_NSND ? snd : morph_to);
     e.mamt = morph_amt;
+    e.smk = sm_k; e.smv[0] = sm_v[0]; e.smv[1] = sm_v[1];
+    sm_k = 0;
     eng_push(&e);
 }
 

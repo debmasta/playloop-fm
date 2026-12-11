@@ -61,7 +61,6 @@ static int step_x(int s) { return LANE_X + s * STEP_W + 1; }
 
 /* ------------------------------------------------------------ header */
 
-static void pips(int x, int y, int fg);
 
 /* evolve on: a die in the header, a new face with every variation (3x3 pips, bit 8 top left) */
 static void draw_die(int dx, int dy)
@@ -83,7 +82,7 @@ static void draw_header_h(int hh)
                                                      IC_PAT, IC_SNG, IC_LIB, IC_CHN, IC_LFO};
     g_fill(0, 0, GW, hh, C_INK);
     g_icon(ICONS[U.page], 12, 3, ty - 1, 1, C_PAPER);
-    if (U.page == PG_SYNTH) g_fmt(b, sizeof b, "SYNTH %s", LAB_COLNAME[U.sub]);
+    if (U.page == PG_SYNTH) g_fmt(b, sizeof b, "SYNTH %s", lab_colname(Q.cur, CH[Q.cur].last.snd & 3, U.sub));
     else pl_strncpy(b, page_name(U.page), sizeof b);
     g_caps(b, 19, ty, 2, C_PAPER);
     /* right: transport, pattern, tempo */
@@ -242,7 +241,7 @@ static void draw_ruler(int y)
 static const char *const FXNAME[NFX] = {"REPEAT", "ROLL", "HALF", "SKIP", "REVERSE", "TAPE", "ECHO", "SPEW",
                                        "FILTER", "SWEEP", "CRUSH", "FUZZ", "RING", "FM", "PITCH", "MORPH",
                                        "GRAIN", "GATE", "PUMP", "ORBE", "RUSH", "S950", "AGE", "SCATTER",
-                                       "SUB", "PAN", "WIDE", "PHASER", "CHORUS", "COMB", "SPACE", "DUB"};
+                                       "SUB", "PAN", "WIDE", "PHASER", "CHORUS", "COMB", "ROOM", "DUB"};
 const char *const *ui_fx_icon(int fx) { return FXIC[fx & 31]; }
 /* the LFOs (1.5) */
 static const char *const LSHAPE[NLSHAPE] = {"SINE", "TRI", "RAMP", "SQUARE", "S+H", "DRIFT", "PER HIT"};
@@ -250,8 +249,9 @@ static const char *const LSHAPE_T[NLSHAPE] = {"Sine", "Triangle", "Ramp", "Squar
 static const char *const LRATE[NLRATE] = {"1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
 static const char *const LRATE_T[NLRATE] = {"1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars"};
 static const char *const LTGT[LT_FX] = {"OFF", "LEVEL", "PITCH", "PAN", "DELAY", "DECAY", "TONE", "CHANCE"};
-static const char *lfo_tgt_name(int t) { return t < LT_FX ? LTGT[t] : FXNAME[(t - LT_FX) & 15]; }
-static const char *const *lfo_tgt_icon(int t) { return t < LT_FX ? TGIC[t] : FXIC[(t - LT_FX) & 15]; }
+static const char *const SYNAME[NSYT] = {"MACHINE", "COLOR", "SUB", "NOISE", "GLIDE", "RESO", "F.ENV", "DRIVE"};
+static const char *lfo_tgt_name(int t) { return t < LT_FX ? LTGT[t] : t < LT_SYN ? FXNAME[(t - LT_FX) & 15] : SYNAME[(t - LT_SYN) % NSYT]; }
+static const char *const *lfo_tgt_icon(int t) { return t < LT_FX ? TGIC[t] : t < LT_SYN ? FXIC[(t - LT_FX) & 15] : SYIC[(t - LT_SYN) % NSYT]; }
 
 /* ------------------------------------------------------------ the knob bar */
 
@@ -282,10 +282,22 @@ static void fill_step_slots(kslot_t *k, char *cap, int capn)
         {
             int o = t->pit >= 0 ? t->pit / 12 : -((-t->pit + 11) / 12);
             g_fmt(k[1].value, 20, o ? "%+d" : "%d", o);
-            k[1].frac = (float)o / 2.0f; k[1].bi = 1;
+            k[1].frac = pl_clampf((float)o / 2.0f, -1.0f, 1.0f); k[1].bi = 1;
         }
-        slot_label(&k[2], "Bend"); g_fmt(k[2].value, 20, t->bnd ? "%+d" : "%d", t->bnd); k[2].frac = t->bnd / 8.0f; k[2].bi = 1;
-        slot_label(&k[3], "Rate"); g_itoa(t->bln, k[3].value); k[3].frac = (t->bln - 1) / 11.0f;
+        if (ui_keys()) {                             /* the keyboard (2.2): KNOB 1 the track, KNOB 2 the octave */
+            int o = ui_keys_oct(), kl = ui_keys_last();
+            slot_label(&k[0], "Track"); g_fmt(k[0].value, 20, "%c", TRK[Q.cur]); k[0].frac = Q.cur / 3.0f;
+            slot_label(&k[1], "Octave"); g_fmt(k[1].value, 20, o ? "%+d" : "%d", o); k[1].frac = o / 3.0f; k[1].bi = 1;
+            if (kl >= 0) {
+                int pt = pl_clampi(kl - 7 + o * 12, -KEYS_RANGE, KEYS_RANGE);
+                g_fmt(cap, capn, "Keys on %c: %s%+d", TRK[Q.cur], NOTE_NAMES[((pt % 12) + 12) % 12], pt >= 0 ? pt / 12 : -((-pt + 11) / 12));
+            } else g_fmt(cap, capn, "Keys on %c", TRK[Q.cur]);
+        }
+        {   /* on a synth voice (2.2) the bend and rate move its filter envelope: amount and length */
+            int syn = lab_synth(KIT(Q.cur, t->snd & 3).p);
+            slot_label(&k[2], syn ? "Filter" : "Bend"); g_fmt(k[2].value, 20, t->bnd ? "%+d" : "%d", t->bnd); k[2].frac = t->bnd / 8.0f; k[2].bi = 1;
+            slot_label(&k[3], syn ? "F.Decay" : "Rate"); g_itoa(t->bln, k[3].value); k[3].frac = (t->bln - 1) / 11.0f;
+        }
         break;
     case PG_GROOVE:
         slot_label(&k[0], "Delay"); g_fmt(k[0].value, 20, "%d/8", t->dly); k[0].frac = t->dly / 7.0f;
@@ -335,14 +347,14 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
     switch (U.page) {
     case PG_STEP: case PG_PITCH: case PG_GROOVE:
         fill_step_slots(k, cap, capn);
-        *hint = U.held_steps ? "" : "hold a step, turn";
+        *hint = ui_keys() ? "play the keys" : U.held_steps ? "" : "hold a step, turn";
         break;
     case PG_LFO: {
         const lfo_t *l = &S.lfo[ui_lfo_sel()];
-        slot_label(&k[0], "Shape"); pl_strncpy(k[0].value, LSHAPE[l->shape % NLSHAPE], 20); k[0].frac = l->shape / (float)(NLSHAPE - 1);
-        slot_label(&k[1], "Rate"); pl_strncpy(k[1].value, l->shape == LS_HIT ? "EVERY HIT" : LRATE[l->rate % NLRATE], 20);
-        k[1].frac = l->rate / (float)(NLRATE - 1);
-        slot_label(&k[2], "Target"); pl_strncpy(k[2].value, lfo_tgt_name(l->tgt), 20); k[2].frac = l->tgt / (float)(NLTGT - 1);
+        slot_label(&k[1], "Shape"); pl_strncpy(k[1].value, LSHAPE[l->shape % NLSHAPE], 20); k[1].frac = l->shape / (float)(NLSHAPE - 1);
+        slot_label(&k[2], "Rate"); pl_strncpy(k[2].value, l->shape == LS_HIT ? "EVERY HIT" : LRATE[l->rate % NLRATE], 20);
+        k[2].frac = l->rate / (float)(NLRATE - 1);
+        slot_label(&k[0], "Target"); pl_strncpy(k[0].value, lfo_tgt_name(l->tgt), 20); k[0].frac = l->tgt / (float)(NLTGT - 1);
         slot_label(&k[3], "Depth"); g_fmt(k[3].value, 20, "%+d", l->dep); k[3].frac = l->dep / 100.0f; k[3].bi = 1;
         if (ui_lfo_sel()) g_fmt(cap, capn, "LFO %c", TRK[ui_lfo_sel() - 1]); else pl_strncpy(cap, "LFO all tracks", (size_t)capn);
         break;
@@ -387,9 +399,9 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
     }
     case PG_SYNTH:
         for (i = 0; i < 4; i++) {
-            int p = LAB_COLS[U.sub][i];
+            int p = lab_col(Q.cur, snd, U.sub, i);
             if (p == 255) { k[i].empty = 1; continue; }
-            slot_label(&k[i], LABP[p].name);
+            slot_label(&k[i], lab_rowname(Q.cur, snd, p));
             lab_text(Q.cur, snd, p, k[i].value, 20);
             upcase(k[i].value);
             k[i].frac = lab_frac(Q.cur, snd, p, &k[i].bi);
@@ -430,7 +442,7 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
     }
     case PG_MIX: {
         static const char *const L[4] = {"Level", "Comp", "Drive", "Reverb"};
-        const uint8_t v[4] = {S.mix.vol, S.mix.comp, S.mix.drive, S.mix.verb};
+        const uint8_t v[3] = {S.mix.vol, S.mix.comp, S.mix.drive};
         int h = tracks_held();
         if (h >= 0) {                                 /* a track key held: that track's place in the mix */
             const tmix_t *t = &S.tmix[h];
@@ -449,12 +461,19 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
             *hint = "turn: this track";
             break;
         }
-        for (i = 0; i < 4; i++) {
+        for (i = 0; i < 3; i++) {
             slot_label(&k[i], L[i]);
             if (i && v[i] == 0) pl_strncpy(k[i].value, "OFF", 20);
             else if (i) g_fmt(k[i].value, 20, "%d%%", v[i]);
             else g_itoa(v[i], k[i].value);
             k[i].frac = v[i] / 100.0f;
+        }
+        {   /* Reverb, both ways from the middle: ROOM to the right, SPACE to the left */
+            int sv = mix_verb();
+            slot_label(&k[3], sv < 0 ? "Space" : "Room");
+            if (!sv) { pl_strncpy(k[3].value, "OFF", 20); slot_label(&k[3], "Reverb"); }
+            else g_fmt(k[3].value, 20, "%d%%", sv < 0 ? -sv : sv);
+            k[3].frac = (float)sv / 100.0f; k[3].bi = 1;
         }
         pl_strncpy(cap, U.load_txt, (size_t)capn);
         *hint = "GLO: setup";
@@ -464,7 +483,7 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
         slot_label(&k[0], "Tempo"); g_itoa(S.bpm, k[0].value); k[0].frac = (S.bpm - 40) / 200.0f;
         k[1].empty = k[2].empty = k[3].empty = 1;
         g_fmt(cap, capn, "Pattern %d", Q.cur_slot + 1);
-        *hint = "hold one, tap: copy";
+        *hint = ui_pattern_held() >= 0 ? "tap: copy, ENV: kit to all" : "hold one, tap: copy";
         break;
     case PG_SONG: {
         int r = S.rep[U.sel_slot] ? S.rep[U.sel_slot] : 1;
@@ -533,6 +552,12 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
             } else {
                 pl_strncpy(cap, plat_version(), (size_t)capn);
             }
+        }
+        if (tracks_held() >= 0) {      /* a track key held: KNOB 4 the notes in channel */
+            slot_label(&k[3], "Notes in");
+            if (SET.notes_ch) g_fmt(k[3].value, 20, "CH %d", SET.notes_ch); else pl_strncpy(k[3].value, "OFF", 20);
+            k[3].frac = SET.notes_ch / 16.0f;
+            pl_strncpy(cap, "Pads: MIDI IN jack or USB", (size_t)capn);
         }
         break;
     }
@@ -666,6 +691,7 @@ static void draw_keystrip_at(int y, int rest)
 static float env_body(const float *p, float t)
 {
     float a = p[2], d = p[3], g = 2.0f * (1.0f - p[13]);
+    if (lab_synth(p)) g = 1.0f;                        /* a synth: the amp */
     if (g > 1.0f) g = 1.0f;
     if (t < a) return g * t / a;
     return g * pl_expf(-6.908f * (t - a) / (d > 0.003f ? d : 0.003f));
@@ -674,6 +700,10 @@ static float env_noise(const float *p, float t)
 {
     float a = p[11], d = p[12], g = 2.0f * p[13], e;
     int shape = (int)(p[10] + 0.5f);
+    if (lab_synth(p)) {                                /* a synth: its filter envelope, as deep as it goes */
+        d = d < 0.003f ? 0.003f : d;
+        return pl_clampf(pl_absf(p[10]) / 6.0f, 0.0f, 1.0f) * pl_expf(-6.908f * t / d);
+    }
     if (g > 1.0f) g = 1.0f;
     if (d < 0.003f) d = 0.003f;
     if (t < a) return g * t / a;
@@ -700,22 +730,6 @@ static int toast_y = CY1, zone_on;      /* (the grid shows its messages in its b
 
 /* tempo, morph, a sound: a layer over the whole screen, ink, the value as big as it goes. It slides up
  * when it comes; it goes when the encoder rests (1.4 s). */
-static void two_lines(const char *name, int y, int maxsc)   /* a name, as big as fits, on one or two lines */
-{
-    char a[40], *sp = 0, *p;
-    int sc;
-    for (sc = maxsc; sc > 2; sc--) if (g_caps_w(name, sc) <= GW - 24) { g_caps(name, 12, y, sc, C_PAPER); return; }
-    pl_strncpy(a, name, sizeof a);
-    for (p = a; *p; p++) if (*p == ' ') sp = p;
-    if (sp) {
-        *sp = 0;
-        for (sc = maxsc - 1; sc > 2; sc--)
-            if (g_caps_w(a, sc) <= GW - 24 && g_caps_w(sp + 1, sc) <= GW - 24) break;
-        g_caps(a, 12, y, sc, C_PAPER);
-        g_caps(sp + 1, 12, y + 6 * sc + 4, sc, C_PAPER);
-    } else g_caps(name, 12, y, 2, C_PAPER);
-}
-
 static void scene_big(int fx, float b, int y0);
 static float fx_clock[NFX + 1];
 
@@ -756,9 +770,21 @@ static void draw_layer(int kind)
         int snd = CH[Q.cur].last.snd & 3;
         g_fmt(b, sizeof b, "SOUND %c%d", TRK[Q.cur], snd + 1);
         g_caps(b, 12, off + 14, 3, C_PAPER);
-        lab_browse_name(Q.cur, snd, b, sizeof b);
+        /* its place in the list, then its name: one size for every name (the longest, 11 letters, fits at 5), so
+         * turning only changes the letters, never the type (2.0.2) */
+        if (!lab_browse_tag(Q.cur, snd, b, sizeof b)) pl_strncpy(b, "UNSAVED", sizeof b);
+        g_caps(b, 12, off + 84, 3, C_PAPER);
+        if (b[0] != 'U' && b[1] >= '0' && b[1] <= '9') {   /* its family's 12 sounds: where this one is */
+            int at = (b[1] - '0') * 10 + (b[2] - '0') - 1, k;
+            for (k = 0; k < 12; k++) {
+                int cx = 12 + k * 18;
+                if (k == at) g_fill(cx, off + 158, 16, 8, C_PAPER); else g_rect(cx, off + 158, 16, 8, C_PAPER);
+            }
+        }
+        pl_strncpy(b, KIT(Q.cur, snd).name, sizeof b);
         upcase(b);
-        two_lines(b, off + 70, 7);
+        if (g_caps_w(b, 5) <= GW - 24) g_caps(b, 12, off + 106, 5, C_PAPER);
+        else fit_value(b, 12, off + 106, off + 112, GW - 24, 5, C_PAPER);
         g_text("Turn PRESETS to browse", 12, off + 214, C_PAPER);
     }
     g_noclip();
@@ -813,7 +839,7 @@ static void draw_help(void)
          "1 2 3 4: sound of the track", "M: mute   hold M: solo", "M + K S H P: mute that track", "C held: clear   U: undo"},
         {"KNOB 1-4: values of the page", "SELECT: tempo (HOME held: page)", "ALGORITHM: morph all sounds", "PRESETS: browse the sound",
          "MASTER: volume", "Step: level, ratchet, chance", "OCT- / OCT+: page back, on", "OCT- + OCT+: this help"},
-        {"HOME steps, again: tracks", "SCL pitch   LFO groove, LFO", "ENV sound, again: dice", "EDIT synth   ARP random",
+        {"HOME steps, again: tracks", "SCL pitch, held: keys", "ENV sound, again: dice", "EDIT synth   ARP random",
          "FX punch-in   GLO mix, setup", "SEQ patterns, again: song", "SAVE library", "PLAY start   REC record"},
         {"FX held + white keys: effects", "Effect held: KNOB 4 its amount", "REC: K S H P drum, C held erase", "Patterns: hold one, tap another", "MIX, K S H P held: track mix",
          "Library: hold a key to load", "SAVE twice: save the song", "K S H P held + ARP: humanize"},
@@ -901,28 +927,61 @@ uint32_t ui_touch_keys(int x, int y)
 static void cell_xy(int s, int *x, int *y) { *x = GX + (s % 4) * (CW + GP); *y = GY + (s / 4) * (CHT + GP); }
 static int row_y(int r) { return GY + r * (CHT + GP); }
 
-/* pages that share a button: one pip each, centred in the header, the one you are on filled (LFO, GLO, SEQ:
- * two; EDIT: the five synth rows). They stay put whatever the page is called. */
-static void pips(int x, int y, int fg)
+/* pages that share a button: one pip each, the one you are on filled (LFO, GLO, SEQ: two; EDIT: the five
+ * synth rows). They sit in the middle of the room between the title and the marks on the right (die, LFO,
+ * pattern, tempo, transport), so the marks never run into them. The left edge of that room is the longest title
+ * of the pages on this button: switching between them, the pips stay put. A mark coming or going: they glide
+ * over. Little room (the synth's long names and both marks): smaller pips. */
+static int pip_count(int p, int *at)
 {
-    int n = 0, at = 0, i;
-    (void)x;
-    switch (U.page) {
-    case PG_STEP: case PG_MIX: case PG_PATTERN: case PG_GROOVE: n = 2; at = 0; break;
-    case PG_TRACK: case PG_SETUP: case PG_SONG: case PG_LFO: n = 2; at = 1; break;
-    case PG_SYNTH: n = 5; at = U.sub; break;
-    default: return;
+    switch (p) {
+    case PG_STEP: case PG_MIX: case PG_PATTERN: case PG_GROOVE: *at = 0; return 2;
+    case PG_TRACK: case PG_SETUP: case PG_SONG: case PG_LFO: *at = 1; return 2;
+    case PG_SYNTH: *at = U.sub; return 5;
+    default: *at = 0; return 0;
     }
-    x = GW / 2 - (n * 7 - 3) / 2;
-    {   /* the filled pip glides to its place on a spring; a new set of pips: it is there at once */
-        static const char *last_btn;
-        static float pos, vel;
-        int tw;
-        const char *btn = page_button(U.page, &tw);
-        if (btn != last_btn) { last_btn = btn; pos = (float)at; vel = 0.0f; }
-        ui_spring(&pos, &vel, (float)at, 30.0f, U.dt);
-        for (i = 0; i < n; i++) g_rect(x + i * 7, y, 4, 4, fg);
-        g_fill(x + (int)(pos * 7.0f + 0.5f), y, 4, 4, fg);
+}
+
+static int pip_left(void)                /* the room's left edge: after the longest title on this button */
+{
+    char b[24];
+    int p, w = 0, tw, dummy;
+    const char *btn = page_button(U.page, &tw);
+    if (U.page == PG_SYNTH) {
+        for (p = 0; p < 10; p++) {
+            g_fmt(b, sizeof b, "SYNTH %s", p < 5 ? LAB_COLNAME[p] : LAB_COLNAME_S[p - 5]);
+            w = g_caps_w(b, 2) > w ? g_caps_w(b, 2) : w;
+        }
+    } else for (p = 0; p < NPAGES; p++)
+        if (pip_count(p, &dummy) && page_button(p, &tw) == btn) {
+            int pw = g_caps_w(page_name(p), 2);
+            if (pw > w) w = pw;
+        }
+    return 4 + w + 6;
+}
+
+static void pips(int xl, int xr, int y, int fg)
+{
+    int n, at, i, sz = 4, pitch = 7, w;
+    static const char *last_btn;
+    static float pos, vel, cx, cvel;
+    int tw;
+    const char *btn;
+    n = pip_count(U.page, &at);
+    if (!n) return;
+    w = n * pitch - (pitch - sz);
+    if (w > xr - xl - 8) { sz = 3; pitch = 4; w = n * pitch - (pitch - sz); y++; }   /* little room */
+    btn = page_button(U.page, &tw);
+    {
+        float want = (float)(xl + xr) * 0.5f - (float)w * 0.5f;
+        if (btn != last_btn) { last_btn = btn; pos = (float)at; vel = 0.0f; cx = want; cvel = 0.0f; }   /* new: at once */
+        ui_spring(&pos, &vel, (float)at, 30.0f, U.dt);       /* the filled pip glides to its place */
+        ui_spring(&cx, &cvel, want, 22.0f, U.dt);            /* the row glides when a mark comes or goes */
+    }
+    {
+        int x = (int)(cx + 0.5f);
+        for (i = 0; i < n; i++) g_rect(x + i * pitch, y, sz, sz, fg);
+        g_fill(x + (int)(pos * (float)pitch + 0.5f), y, sz, sz, fg);
     }
 }
 
@@ -932,7 +991,6 @@ static void draw_top(const char *title, int with_pips)
     int x = GW - 4;
     g_fill(0, 0, GW, HH, C_INK);
     g_caps(title, 4, 3, 2, C_PAPER);
-    if (with_pips) pips(0, 6, C_PAPER);
     if (Q.playing) g_tri(x - 8, 3, x - 8, 12, x, 7, C_PAPER);
     else g_fill(x - 8, 4, 8, 8, C_PAPER);
     if (ui_rec_armed() && (frame / 12) % 2 == 0) g_disc(x - 15, 7, 3, C_PAPER);
@@ -943,15 +1001,17 @@ static void draw_top(const char *title, int with_pips)
     x -= g_caps_w(b, 2) + 8;
     g_fmt(b, sizeof b, "%c%02d", S.song_on ? 'S' : 'P', Q.cur_slot + 1);
     g_caps_r(b, x, 3, 2, C_PAPER);
-    x -= g_caps_w(b, 2) + 8;
-    if (Q.ev_amt) { x -= 12; draw_die(x, 2); x -= 5; }
-    if (lfo_any()) g_icon(IC_LFO, 12, x - 12, 2, 1, C_PAPER);   /* an LFO is at work (1.5) */
+    x -= g_caps_w(b, 2);                           /* x: the left edge of what is drawn so far */
+    if (Q.ev_amt) { x -= 7 + 12; draw_die(x, 2); }
+    if (lfo_any()) { x -= (Q.ev_amt ? 3 : 7) + 12; g_icon(IC_LFO, 12, x, 2, 1, C_PAPER); }   /* an LFO is at work (1.5) */
+    if (with_pips) pips(pip_left(), x, 6, C_PAPER);
     if (S.morph > 0.0f) g_fill(0, HH - 2, (int)(S.morph * GW + 0.5f), 2, C_XOR);   /* morph: a hairline */
 }
 
 static void page_title(char *b, int n)
 {
-    if (U.page == PG_SYNTH) g_fmt(b, n, "SYNTH %s", LAB_COLNAME[U.sub]);
+    if (U.page == PG_SYNTH) g_fmt(b, n, "SYNTH %s", lab_colname(Q.cur, CH[Q.cur].last.snd & 3, U.sub));
+    else if (ui_keys()) pl_strncpy(b, "KEYS", (size_t)n);
     else pl_strncpy(b, page_name(U.page), (size_t)n);
 }
 
@@ -1054,6 +1114,36 @@ static void draw_steps(void)
     for (s = 0; s < STEPS; s++) draw_cell(s, tr, s == head, silent);
     for (s = 0; s < STEPS; s++)
         if (((U.held_steps >> s) & 1u) || (s == U.cursor && !U.held_steps)) cursor_brackets(s, 3);
+}
+
+/* the keyboard mode (SCL held or again on PITCH): a banner and the 27 keys as a piano, the last one played black */
+static void draw_keys(void)
+{
+    int w, b, x0 = 6, kw = 11, y0 = 46, kh = 92, bh = 56, last = ui_keys_last(), pt = 0;
+    char t[32];
+    g_fill(GX, GY, 189, 20, C_INK);
+    g_fmt(t, sizeof t, "KEYBOARD  %c  OCT %+d", TRK[Q.cur], ui_keys_oct());
+    g_caps_c(t, GX + 94, GY + 3, 2, C_PAPER);
+    for (w = 0; w < 16; w++) {
+        int x = x0 + w * kw;
+        g_rect(x, y0, kw + 1, kh, C_INK);
+        if (WHITE_KEY[w] == last) g_fill(x, y0, kw + 1, kh, C_INK);
+    }
+    for (b = 0; b < NBK; b++) {
+        int k = BLACK_KEY[b], i;
+        if (k == 0) continue;
+        for (i = 0; i < 16 && WHITE_KEY[i] != k - 1; i++) {}
+        if (i < 16) {
+            int x = x0 + (i + 1) * kw - 3;
+            g_fill(x, y0, 7, bh, C_INK);
+            if (k == last) g_fill(x + 1, y0 + 1, 5, bh - 2, C_PAPER);
+        }
+    }
+    if (last >= 0) {
+        pt = pl_clampi(last - 7 + ui_keys_oct() * 12, -KEYS_RANGE, KEYS_RANGE);
+        g_fmt(t, sizeof t, "%s%d", NOTE_NAMES[((pt % 12) + 12) % 12], pt >= 0 ? pt / 12 : -((-pt + 11) / 12));
+        g_caps_c(t, GX + 94, y0 + kh + 12, 4, C_INK);
+    } else g_caps_c("PLAY THE KEYS", GX + 94, y0 + kh + 16, 2, C_INK);
 }
 
 /* ---- the effects as pictures: 16 little scenes on a 24 x 24 grid. Nothing loops: each scene is a pose
@@ -1389,7 +1479,7 @@ static void fx_anim(int fx, int x, int y, float b, int fg)
         }
         break;
     }
-    case 30: {                                         /* SPACE: a room, its back wall coming and going */
+    case 30: {                                         /* ROOM: a room, its back wall coming and going */
         int s = 3 + (int)((0.5f + 0.5f * SN(b * 0.25f)) * 6.0f), a = 12 - s, c = 12 + s;
         g_rect(x, y, 24, 24, fg);
         g_rect(x + a, y + a, 2 * s, 2 * s, fg);
@@ -1619,9 +1709,9 @@ static void draw_lfo(void)
         if (!on) {
             g_dither(x + 5, y + 5, 48, LF_H - 10);
             g_caps("OFF", tx, y + 5, 2, C_INK);
-            g_text(r == sel ? "Knob 3: aim it" : (r ? "its own: none" : "all tracks: none"), tx, y + 16, C_INK);
+            g_text(r == sel ? "Knob 1: aim it" : (r ? "its own: none" : "all tracks: none"), tx, y + 16, C_INK);
         } else {
-            int fx = l->tgt >= LT_FX, nw = g_caps_w(lfo_tgt_name(l->tgt), 2);
+            int fx = l->tgt >= LT_FX && l->tgt < LT_SYN, nw = g_caps_w(lfo_tgt_name(l->tgt), 2);
             lfo_scope(r, x + 3, y + 3, 52, LF_H - 6, C_INK);
             if (fx) g_fill(tx - 2, y + 3, nw + 15, 12, C_INK);          /* an effect: inverted, as a key held */
             g_icon(lfo_tgt_icon(l->tgt), 8, tx, y + 5, 1, fx ? C_PAPER : C_INK);
@@ -1693,7 +1783,7 @@ static void draw_synth(void)
     {   /* the envelopes over time (body solid, noise dotted), the pitch sweep as a line */
         int bx = GX, by = GY, bw = ROW_W, bh = 2 * CHT + GP, y0 = by + bh - 2;
         float dmax = p[3] + p[2];
-        if (p[12] + p[11] > dmax) dmax = p[12] + p[11];
+        if (p[12] + (lab_synth(p) ? 0.0f : p[11]) > dmax) dmax = p[12] + (lab_synth(p) ? 0.0f : p[11]);
         T = pl_clampf(dmax * 0.8f, 0.08f, 2.0f);
         g_rect(bx, by, bw, bh, C_INK);
         g_notch(bx, by, bw, 8, C_INK);
@@ -1707,7 +1797,7 @@ static void draw_synth(void)
                 g_pixel(bx + x, y0 - hn, C_INK);
             }
         }
-        if ((int)(p[4] + 0.5f) == 0 && p[6] != 0.0f) {
+        if (!lab_synth(p) && (int)(p[4] + 0.5f) == 0 && p[6] != 0.0f) {
             int py0 = by + 12, lastx = -1, lasty = 0;
             for (x = 1; x < bw - 1; x += 2) {
                 float t = T * (float)x / (float)(bw - 2), st = p[6] * pl_expf(-6.908f * t / (p[5] > 0.002f ? p[5] : 0.002f));
@@ -1726,19 +1816,39 @@ static void draw_synth(void)
     }
     {   /* the wave (two cells) */
         int bx = GX, by = row_y(2), bw = 2 * CW + GP, bh = CHT, w = (int)(p[0] + 0.5f), lastx = 0, lasty = 0;
-        static const char *const WN[3] = {"SINE", "TRI", "SAW"};
+        int syn = lab_synth(p), sw = (int)(p[4] + 0.5f);
+        static const char *const WN[3] = {"SINE", "TRI", "SAW"}, *const SWN[4] = {"DUAL", "PULSE", "TONE", "BITS"};
+        float c = p[5];
         g_rect(bx, by, bw, bh, C_INK);
         for (x = 0; x < bw - 8; x++) {
             float ph = (float)x / (float)(bw - 8) * 1.5f, v;
             ph -= pl_floorf(ph);
-            v = w == 0 ? pl_fsin01(ph) : w == 1 ? 1.0f - 4.0f * pl_absf(pl_wrap01(ph + 0.25f) - 0.5f) : 2.0f * pl_wrap01(ph + 0.5f) - 1.0f;
+            if (!syn) {
+                v = w == 0 ? pl_fsin01(ph) : w == 1 ? 1.0f - 4.0f * pl_absf(pl_wrap01(ph + 0.25f) - 0.5f)
+                  : 2.0f * pl_wrap01(ph + 0.5f) - 1.0f;
+            } else if (sw == 0) {                      /* the machines as the engine draws them (pl_engine.c) */
+                float dm = c < 0.5f ? c * 2.0f : 1.0f, sm = c > 0.5f ? (c - 0.5f) * 2.0f : 0.0f;
+                v = (2.0f * ph - 1.0f + dm * (2.0f * pl_wrap01(ph + 0.37f) - 1.0f)) / (1.0f + 0.55f * dm);
+                v = v * (1.0f - 0.75f * sm) + sm * 1.3f * pl_fsin01(pl_wrap01(ph * (1.0f + 6.0f * sm))) * (1.0f - ph);
+            } else if (sw == 1) {
+                float pw = 0.5f - 0.36f * c;
+                v = 0.6f * ((ph < pw ? 1.0f : -1.0f) + 0.7f * (pl_wrap01(ph + 0.15f) < pw ? 1.0f : -1.0f));
+            } else if (sw == 2) {
+                float m = pl_fsin01(ph), i2 = c > 0.55f ? (c - 0.55f) * 1.6f : 0.0f;
+                v = pl_fsin01(pl_wrap01(ph + c * 1.25f * m + i2 * pl_fsin01(pl_wrap01(ph * 3.0f))));
+            } else {
+                float ns = (float)(int)(32.0f - 26.0f * c), q = pl_floorf(ph * ns) / ns, bp = c < 0.6f ? 0.5f : c < 0.8f ? 0.25f : 0.125f;
+                float tri = pl_floorf((1.0f - 4.0f * pl_absf(pl_wrap01(q + 0.25f) - 0.5f)) * 7.5f + 0.5f) / 7.5f;
+                v = c < 0.4f ? tri : c < 0.55f ? 0.5f * tri + 0.4f * (q < bp ? 1.0f : -1.0f) : (q < bp ? 0.8f : -0.8f);
+            }
+            v = pl_clampf(v, -1.0f, 1.0f);
             {
                 int yy = by + 17 - (int)(v * 11.0f);
                 if (x) g_line(bx + 4 + lastx, lasty, bx + 4 + x, yy, C_INK);
                 lastx = x; lasty = yy;
             }
         }
-        g_caps(WN[pl_clampi(w, 0, 2)], bx + 4, by + bh - 9, 1, C_INK);
+        g_caps(syn ? SWN[pl_clampi(sw, 0, 3)] : WN[pl_clampi(w, 0, 2)], bx + 4, by + bh - 9, 1, C_INK);
     }
     {   /* the noise filter (two cells) */
         int bx = GX + 2 * (CW + GP), by = row_y(2), bw = 2 * CW + GP, bh = CHT, ft = (int)(p[7] + 0.5f), lastx = 0, lasty = 0;
@@ -1892,22 +2002,22 @@ static void draw_band_content(int kind, int y)
         char cap[48];
         const char *hint;
         knob_slots(k, cap, sizeof cap, &hint);
-        if (kind == BD_KNOB && U.page == PG_LFO && (U.kb_last & 3) == 2) {   /* LFO target: the row of them, as pictures */
+        if (kind == BD_KNOB && U.page == PG_LFO && (U.kb_last & 3) == 0) {   /* LFO target: the row of them, as pictures */
             int n = ui_lfo_sel(), t = S.lfo[n].tgt, o, cx = BAND_X + BAND_W / 2, nb[9], j, u;
             for (j = 0; j < 9; j++) nb[j] = -1;      /* the targets this LFO may have, four each side */
             nb[4] = t;
-            for (j = 3, u = t - 1; j >= 0 && u >= 0; u--) if (lfo_tgt_ok(n, u)) nb[j--] = u;
-            for (j = 5, u = t + 1; j < 9 && u < NLTGT; u++) if (lfo_tgt_ok(n, u)) nb[j++] = u;
+            for (j = 3, u = t - 1; j >= 0 && u >= 0; u--) if (lfo_tgt_shown(n, u)) nb[j--] = u;
+            for (j = 5, u = t + 1; j < 9 && u < NLTGT; u++) if (lfo_tgt_shown(n, u)) nb[j++] = u;
             for (o = -4; o <= 4; o++) {
                 int ix = cx - 8 + o * 21;
                 u = nb[o + 4];
                 if (u < 0) continue;
                 if (o == 0) { g_fill(ix - 3, y, 22, 20, C_INK); g_icon(lfo_tgt_icon(u), 8, ix, y + 2, 2, C_PAPER); }
                 else g_icon(lfo_tgt_icon(u), 8, ix, y + 2, 2, C_INK);
-                if (u >= LT_FX && o > -4 && nb[o + 3] >= 0 && nb[o + 3] < LT_FX) g_fill(ix - 6, y + 1, 1, 18, C_INK);   /* where the effects begin */
+                if ((u >= LT_FX && o > -4 && nb[o + 3] >= 0 && nb[o + 3] < LT_FX) || (u >= LT_SYN && o > -4 && nb[o + 3] >= 0 && nb[o + 3] < LT_SYN)) g_fill(ix - 6, y + 1, 1, 18, C_INK);   /* where the effects begin */
             }
             g_caps(lfo_tgt_name(t), BAND_X, y + 24, 2, C_INK);
-            g_caps_r(t == LT_OFF ? "" : t >= LT_FX ? "PUNCH-IN" : "NOTES", BAND_X + BAND_W, y + 26, 1, C_INK);
+            g_caps_r(t == LT_OFF ? "" : t >= LT_SYN ? "SYNTH" : t >= LT_FX ? "PUNCH-IN" : "NOTES", BAND_X + BAND_W, y + 26, 1, C_INK);
             break;
         }
         if (kind == BD_KNOB) {                         /* the knob you turn: its name, its value, a bar */
@@ -2014,8 +2124,14 @@ static void draw_band_content(int kind, int y)
                 g_text(plat_grid_why()[0] ? plat_grid_why() : plat_grid_model() == 3 ? grid_pad_line()
                        : plat_grid_model() == 4 ? (plat_grid_cols() >= 16 ? "right half: morph, play, rec" : "play, rec: FM-1 keys") : "needs a powered hub", BAND_X, y + 18, C_INK);
             } else {
-                g_text("PlayLoop by Perplex On", BAND_X, y + 2, C_INK);
-                g_text("OCT- + OCT+: help, about", BAND_X, y + 18, C_INK);
+                if (notes_last[2] && SET.notes_ch)       /* the last note in: what it played */
+                    g_fmt(b, sizeof b, "Note %d vel %d: %c%d", notes_last[0], notes_last[1], TRK[(notes_last[2] - 1) / 4], (notes_last[2] - 1) % 4 + 1);
+                else pl_strncpy(b, "PlayLoop by Perplex On", sizeof b);
+                g_text(b, BAND_X, y + 2, C_INK);
+                if (tracks_held() >= 0) pl_strncpy(b, "KNOB 4: notes in channel", sizeof b);
+                else if (SET.notes_ch) g_fmt(b, sizeof b, "Notes in: ch %d, hold K: set", SET.notes_ch);
+                else pl_strncpy(b, "hold K S H P: notes in", sizeof b);
+                g_text(b, BAND_X, y + 18, C_INK);
             }
         } else draw_keymap(y);                         /* at rest: the keyboard and what its keys do */
     }
@@ -2079,6 +2195,7 @@ void ui_draw(void)
     fx_clocks_run();
     static const char *const SETUP_INFO[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Midi In, PO, Volca"};
     static const char *const BT_INFO[4] = {"Headphones, speakers", "Turn: headphones in pairing", "* remembered", ""};
+    static const char *const SETUP_INFO_N[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Pads play K S H P"};
     char t[24];
     g_noclip();
     if (U.help) { draw_help(); return; }
@@ -2101,17 +2218,19 @@ void ui_draw(void)
     switch (U.page) {
     case PG_FX: draw_fx_grid(); break;
     case PG_MIX: {                                    /* the sum; a track key held: that track (its tab lit) */
-        static const char *const MIX_INFO[4] = {"Master level", "Glue and punch", "Warm saturation", "Stereo room"};
         static const char *const TRK_INFO[4] = {"Track volume", "Left or right", "Its own saturation", "Its reverb send"};
-        draw_knob_rows(tracks_held() >= 0 ? TRK_INFO : MIX_INFO, 1);
+        const char *mix_info[4] = {"Master level", "Glue and punch", "Warm saturation", "Stereo room"};
+        int sv = mix_verb();
+        mix_info[3] = sv > 0 ? "Stereo room" : sv < 0 ? "Wide endless space" : "Right room, left space";
+        draw_knob_rows(tracks_held() >= 0 ? TRK_INFO : mix_info, 1);
         break;
     }
-    case PG_SETUP: draw_knob_rows(U.btv ? BT_INFO : SETUP_INFO, 0); break;
+    case PG_SETUP: draw_knob_rows(U.btv ? BT_INFO : tracks_held() >= 0 ? SETUP_INFO_N : SETUP_INFO, 0); break;
     case PG_LFO: draw_lfo(); break;
     case PG_SYNTH: draw_synth(); break;
     case PG_PATTERN: case PG_SONG: case PG_LIB: draw_slots(); break;
     case PG_TRACK: draw_tracks(); break;
-    default: if (ui_fx_held()) draw_fx_grid(); else draw_steps();
+    default: if (ui_fx_held()) draw_fx_grid(); else if (ui_keys()) draw_keys(); else draw_steps();
     }
     if (rail_page()) draw_rail();
     draw_band(band_kind());

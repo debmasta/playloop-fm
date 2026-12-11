@@ -4,7 +4,7 @@
  * (PPM + the LEDs), a WAV of the output and the flash image.
  *   sim SCRIPT [OUTDIR]
  * Script lines:  wait MS | down CTRL | up CTRL | tap CTRL [MS] | turn ENC CLICKS | pot 0..1023 |
- *                shot NAME | wav FILE|off | flash load|save FILE | echo TEXT | stat | tmix | songmode
+ *                shot NAME | wav FILE|off | flash load|save FILE | echo TEXT | stat | tmix | songmode | note ST N V
  * CTRL: PLAY REC FX SCL ENV LFO EDIT GLO HOME SAVE ARP SEQ OCT- OCT+ | w1..w16 (white keys) |
  *       K S H P S1 S2 S3 S4 MUTE CLEAR UNDO (black keys);  ENC: SELECT ALGO PRESETS K1 K2 K3 K4 */
 #include <stdio.h>
@@ -51,7 +51,7 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     return plat_flash_prog(s, off, src, n);
 }
 void plat_uboot(void) { printf("[uboot requested]\n"); }
-const char *plat_version(void) { return "PLAYLOOP FM 1.1 (SIM)"; }
+const char *plat_version(void) { return "PLAYLOOP FM 2.1.1 (SIM)"; }
 void plat_set_palette(int idx, int inv) { palette = idx; invert = inv; }
 void plat_set_leds_level(int lv) { (void)lv; }
 /* the Launchpad (SETUP > USB GRID): connected at once; programmer mode and RGB SysEx land in lp[] (as Tapform FM) */
@@ -330,12 +330,12 @@ int main(int argc, char **argv)
     }
     pl_app_init(SR, ms);
     while (fgets(line, sizeof line, sf)) {
-        char cmd[32], a[64], b[64], arg3[64];
+        char cmd[32], a[64], b[64], arg3[64], arg4[64];
         int n;
         line[strcspn(line, "\r\n")] = 0;
         if (!line[0] || line[0] == '#') continue;
-        a[0] = b[0] = arg3[0] = 0;
-        n = sscanf(line, "%31s %63s %63s %63s", cmd, a, b, arg3);
+        a[0] = b[0] = arg3[0] = arg4[0] = 0;
+        n = sscanf(line, "%31s %63s %63s %63s %63s", cmd, a, b, arg3, arg4);
         if (n < 1) continue;
         if (!strcmp(cmd, "wait")) run_ms((uint32_t)atoi(a));
         else if (!strcmp(cmd, "down")) { set(a, 1); run_ms(17); }
@@ -402,7 +402,100 @@ int main(int argc, char **argv)
             int len = store_song_encode(sb, (int)sizeof sb), r = len > 0 ? store_song_decode(sb, len) : -2;
             printf("songtrip: %d bytes, decode %d\n", len, r);
         }
+        else if (!strcmp(cmd, "songout")) {      /* the song as the viewer page gets it for a WAV, to a file */
+            int len = store_snap();
+            FILE *f = fopen(a, "wb");
+            if (f && len > 0) { fwrite(store_snap_bytes(), 1, (size_t)len, f); }
+            if (f) fclose(f);
+            printf("songout: %d bytes\n", len);
+        }
+        else if (!strcmp(cmd, "songin") || !strcmp(cmd, "libput") || !strcmp(cmd, "userput")) {
+            /* the viewer page's upload: songin FILE (asks to load it), libput N FILE (restore: slot N, "-" empty),
+             * userput FILE (restore: user sounds) */
+            const char *fn = cmd[0] == 'l' ? b : a;
+            uint8_t *bl = store_upload();
+            int len = 0, r;
+            FILE *f = strcmp(fn, "-") ? fopen(fn, "rb") : 0;
+            if (f) { len = (int)fread(bl, 1, (size_t)store_blob_max(), f); fclose(f); }
+            if (cmd[0] == 's') r = ui_xfer_ask(1, len);
+            else if (cmd[0] == 'l') r = ui_xfer_slot(atoi(a), len);
+            else r = ui_xfer_user(len);
+            printf("%s: %d bytes, %d\n", cmd, len, r);
+        }
+        else if (!strcmp(cmd, "libout") || !strcmp(cmd, "userout")) {   /* libout N FILE: a slot as it lies; userout FILE */
+            int len = cmd[0] == 'l' ? store_slot_raw(atoi(a)) : store_user_raw();
+            FILE *f = fopen(cmd[0] == 'l' ? b : a, "wb");
+            if (f && len > 0) fwrite(store_snap_bytes(), 1, (size_t)len, f);
+            if (f) fclose(f);
+            printf("%s: %d bytes\n", cmd, len);
+        }
+        else if (!strcmp(cmd, "xarm")) printf("xarm: %d\n", ui_xfer_ask(2, 0));
+        else if (!strcmp(cmd, "xstate")) printf("xstate: %d\n", ui_xfer_state());
+        else if (!strcmp(cmd, "loadslot")) printf("loadslot: %d\n", plat_load_slot(atoi(a)));
+        else if (!strcmp(cmd, "xdone")) { ui_xfer_done(); printf("xdone\n"); }
+        else if (!strcmp(cmd, "lib")) {     /* the library: each slot's tempo and patterns, or - */
+            int k, bp, pt; printf("lib");
+            for (k = 1; k <= 16; k++) { if (plat_slot_info(k, &bp, &pt)) printf(" %d:%d/%d", k, bp, pt); else printf(" %d:-", k); }
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "kitsave") || !strcmp(cmd, "kitload")) {   /* the viewer page's kit file, as bytes */
+            static uint8_t kb[16][128];
+            static int kn[16];
+            int i, ok = 0;
+            if (cmd[3] == 's') for (i = 0; i < 16; i++) kn[i] = ui_kit_out(i, kb[i], 128);
+            else { for (i = 0; i < 16; i++) ok += ui_kit_in(i, kb[i], kn[i]); ui_kit_in_done(); }
+            printf("%s %d bytes a sound%s\n", cmd, kn[0], cmd[3] == 'l' ? (ok == 16 ? ", 16 taken" : ", not all taken") : "");
+        }
+        else if (!strcmp(cmd, "rollsyn")) {  /* rollsyn [0|1]: roll everything (2.2) until P has a synth (1) or not (0) */
+            int want = a[0] ? atoi(a) : 1, nr, tk;
+            for (nr = 0; nr < 200; nr++) {
+                rnd_new_cuts(); rnd_kit(-1);
+                for (tk = 0; tk < NTRK; tk++) rnd_track(tk);
+                if (lab_synth(KIT(3, 0).p) == want) break;
+            }
+            printf("rolled %d x\n", nr + 1);
+        }
+        else if (!strcmp(cmd, "syn")) {      /* P's line: the sound, the key, each note's pitch / gate / bend */
+            int i;
+            const track_t *tr = &S.pat[Q.cur_slot].t[3];
+            printf("%-8s %-8s key %+d len %2d |", style_name(SET.rnd_style), lab_synth(KIT(3, 0).p) ? KIT(3, 0).name : "(perc)",
+                   SHAPE(3, 0).tune, tr->len);
+            for (i = 0; i < 16; i++) { const step_t *x = &tr->s[i]; if (x->on) printf(" %d:%+d/%d/%d", i, x->pit, x->len, x->bnd); }
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "mix")) printf("mix vol %d comp %d drive %d verb %d (%+d)\n", S.mix.vol, S.mix.comp, S.mix.drive, S.mix.verb, mix_verb());
+        else if (!strcmp(cmd, "tonal")) {    /* every track: its sound, length, clock, each note's pitch / gate (2.2) */
+            int i, t;
+            printf("%s\n", style_name(SET.rnd_style));
+            for (t = 0; t < NTRK; t++) {
+                const track_t *tr = &S.pat[Q.cur_slot].t[t];
+                printf("  %c %-8s%s key %+d len %2d /%d |", "KSHP"[t], KIT(t, 0).name, lab_synth(KIT(t, 0).p) ? "" : " !drum",
+                       SHAPE(t, 0).tune, tr->len, trk_div(tr));
+                for (i = 0; i < 16; i++) { const step_t *x = &tr->s[i]; if (x->on) { printf(" %d:%+d/%d", i, x->pit, x->len); if (x->met > 1) printf("@%d%d", x->met, x->mph); } }
+                printf("\n");
+            }
+        }
+        else if (!strcmp(cmd, "kitdump")) {  /* the current kit: per sound pitch, decay, mod, noise, cutoff, tune/dec/tone */
+            int t, k;
+            for (t = 0; t < NTRK; t++) for (k = 0; k < 4; k++) {
+                const sound_t *v = &KIT(t, k); const shape_t *h = &SHAPE(t, k);
+                printf("snd %d %d %.1f %.3f %.0f %.2f %.0f %d %d %d\n", t, k, (double)v->p[1], (double)v->p[3], (double)v->p[4], (double)v->p[13], (double)v->p[8], h->tune, h->dec, h->tone);
+            }
+        }
+        else if (!strcmp(cmd, "kits")) {     /* each pattern's kit: a checksum, and whether it has its own */
+            int nn; printf("kits");
+            for (nn = 0; nn < SLOTS; nn++) {
+                const uint8_t *q = (const uint8_t *)S.kit[nn]; uint32_t h = 2166136261u; size_t i;
+                for (i = 0; i < sizeof S.kit[nn]; i++) h = (h ^ q[i]) * 16777619u;
+                printf(" %02d:%04x%s", nn + 1, (unsigned)(h & 0xFFFF), S.kown[nn] ? "" : "-");
+            }
+            printf("\n");
+        }
         else if (!strcmp(cmd, "fxbits")) printf("fx shown %04x\n", Q.shown_bits);
+        else if (!strcmp(cmd, "note")) {     /* note STATUS NOTE VEL (hex status): MIDI IN, as the jack or USB gives it */
+            ui_notes_in((uint8_t)strtol(a, 0, 16), (uint8_t)atoi(b), (uint8_t)atoi(arg3));
+            printf("note %s %s %s -> last %d %d %d sel %c\n", a, b, arg3, notes_last[0], notes_last[1], notes_last[2], "KSHP"[Q.cur]);
+        }
         else if (!strcmp(cmd, "lfo")) { int k; for (k = 0; k < NLFO; k++) printf("lfo %d: shape %d rate %d tgt %d dep %d\n", k, S.lfo[k].shape, S.lfo[k].rate, S.lfo[k].tgt, S.lfo[k].dep); }
         else if (!strcmp(cmd, "stepv")) {        /* the current track's notes: step:vol/pitch/delay/pan */
             int i, t = a[0] ? atoi(a) : Q.cur;
@@ -412,6 +505,20 @@ int main(int argc, char **argv)
                 if (st->on) printf(" %d:%d/%d/%d/%d", i + 1, st->vol, st->pit, st->dly, st->pan);
             }
             printf("\n");
+        }
+        else if (!strcmp(cmd, "setstep")) {      /* setstep T I [SND]: a default note on track T (0..3), step I (0..15) of the pattern in use */
+            step_t *st = &S.pat[Q.cur_slot].t[atoi(a) & 3].s[atoi(b) & 15];
+            *st = step_default(atoi(a) & 3);
+            if (n >= 4) st->snd = (int8_t)(atoi(arg3) & 3);
+            if (n >= 5) st->pit = (int8_t)atoi(arg4);
+        }
+        else if (!strcmp(cmd, "setsnd")) {       /* setsnd T S NAME: a factory sound (by name) into slot S of track T */
+            int f;
+            char *u;
+            for (u = arg3; *u; u++) if (*u == '_') *u = ' ';   /* sub_bass: "sub bass" */
+            for (f = 0; f < LAB_NF; f++) if (!strcmp(LAB_F[f].name, arg3)) break;
+            if (f < LAB_NF) { KIT(atoi(a) & 3, atoi(b) & 3) = lab_factory(f); kit_send_all(); }
+            else printf("no sound %s\n", arg3);
         }
         else if (!strcmp(cmd, "fill")) {         /* a big song: every step of every pattern, a kit of its own each */
             int nn, t, i, k;

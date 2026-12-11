@@ -70,7 +70,11 @@
     image-rendering: pixelated; image-rendering: crisp-edges; display: none; touch-action: manipulation; }
   body.live #screen { display: block; }
   body.touch #screen { touch-action: none; -webkit-touch-callout: none; }
-  body.soft #screen { image-rendering: auto; }
+  body:not(.kits) #bar .kit { display: none; }        /* kits: PlayLoop FM 2.0.2 and later */
+  /* LIBRARY, WAV, BACKUP open their choices in the bar (X closes them) */
+  #bar .ask, body.menu #bar button:not(.ask) { display: none; }
+  body.m-lib #bar .m-lib, body.m-bak #bar .m-bak, body.m-wav #bar .m-wav, body.menu #bar #menuno { display: inline-block; }
+  @media (max-width: 640px) { body.menu #status { display: none; } body.menu #bar { justify-content: flex-end; flex-wrap: wrap; } }
   #bar { position: fixed; left: 0; right: 0; bottom: 0; display: none; gap: 10px; align-items: center;
     padding: 10px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     background: var(--k); color: var(--y); box-shadow: 0 -2px 0 var(--y); transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
@@ -79,7 +83,6 @@
   #status { flex: 1; min-width: 0; overflow: hidden; }
   #bar button { color: var(--k); background: var(--y); padding: 10px 14px; --n: 8px; }
   #bar button:active { background: var(--k); color: var(--y); box-shadow: inset 0 0 0 3px var(--y); }
-  #bar button[aria-pressed="false"] { box-shadow: inset 0 0 0 3px var(--y); background: var(--k); color: var(--y); }
   @media (prefers-reduced-motion: reduce) { #bar { transition: none; } }
 
   /* ---- the manual: the same two inks; titles in the FM-1's block caps, the rest plain and short */
@@ -173,7 +176,7 @@
     <p>The four tracks are <kbd>K</kbd> kick, <kbd>S</kbd> snare, <kbd>H</kbd> hat and <kbd>P</kbd> perc. Each
       track has four sounds. The screen sits right above the keys: every column of steps lines up with its white
       key, and the bar at the bottom shows what <kbd>KNOB 1–4</kbd> do on this page.</p>
-    <p class="note">For PlayLoop FM 2.0.0. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
+    <p class="note">For PlayLoop FM 2.1.1. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
   </section>
 
   <section>
@@ -221,21 +224,75 @@
       <tr><th>BUTTON</th><th>PAGE</th><th>KNOB 1 · 2 · 3 · 4</th></tr>
       <tr><td><kbd>HOME</kbd></td><td>Step</td><td>Level · Ratchet (1–6 hits) · Chance · Loops (play only on loop n of m)</td></tr>
       <tr><td><kbd>HOME</kbd> again</td><td>Tracks</td><td>Length of K · S · H · P. A white key ends the picked track there. Hold a track key + knob: its clock, x2 · x1 · /2 · /4 (1/32 to 1/4), shown under its length.</td></tr>
-      <tr><td><kbd>SCL</kbd></td><td>Pitch</td><td>Note · Octave · Bend · Bend rate</td></tr>
+      <tr><td><kbd>SCL</kbd></td><td>Pitch, held: keyboard</td><td>Note · Octave · Bend · Bend rate</td></tr>
       <tr><td><kbd>LFO</kbd></td><td>Groove</td><td>Delay · Pan · Note length · Swing (whole song)</td></tr>
-      <tr><td><kbd>LFO</kbd> again</td><td>LFO</td><td>Shape · Rate · Target · Depth of one LFO (see LFO below).</td></tr>
-      <tr><td><kbd>ENV</kbd></td><td>Sound</td><td>Tune · Decay · Tone · Morph target. <kbd>ENV</kbd> again: roll the dice on the sound, gently first, then harder.</td></tr>
-      <tr><td><kbd>EDIT</kbd></td><td>Synth</td><td>The synth's parameters, in five columns. <kbd>EDIT</kbd> again: next column.</td></tr>
+      <tr><td><kbd>LFO</kbd> again</td><td>LFO</td><td>Target · Shape · Rate · Depth of one LFO (see LFO below).</td></tr>
+      <tr><td><kbd>ENV</kbd></td><td>Sound</td><td>Tune · Decay · Tone · Morph target. <kbd>ENV</kbd> again: roll the dice on the sound, gently first, then harder. Hold <kbd>ENV</kbd>: roll the whole kit, wide (all 16 sounds, each its own way; the notes stay).</td></tr>
+      <tr><td><kbd>EDIT</kbd></td><td>Synth</td><td>The sound's parameters, in five columns. <kbd>EDIT</kbd> again: next column. A synth voice has its own (see Synth voices).</td></tr>
       <tr><td><kbd>ARP</kbd></td><td>Random</td><td>Style · Density · Evolve · Every. <kbd>ARP</kbd> again: roll the track. Hold: roll everything, kit included.</td></tr>
       <tr><td><kbd>FX</kbd></td><td>Punch-in</td><td>The knobs bend the effects. <kbd>KNOB 4</kbd>: amount of the held effect.</td></tr>
-      <tr><td><kbd>GLO</kbd></td><td>Mix</td><td>Level · Compressor · Drive · Reverb for the sum, the track rail beside it. Hold <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>: the knobs set that track’s Level · Pan · Drive · Reverb send (saved with the song).</td></tr>
+      <tr><td><kbd>GLO</kbd></td><td>Mix</td><td>Level · Compressor · Drive · Reverb for the sum, the track rail beside it. Reverb turns both ways from OFF in the middle: to the right ROOM (the stereo room), to the left SPACE (a big, dark hall up to 25 seconds for pads and synths, no bass in it; turned up, the dry sound steps back and the notes sink into the wash). The reverb comes after Compressor and Drive. Hold <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>: the knobs set that track’s Level · Pan · Drive · Reverb send (saved with the song).</td></tr>
       <tr><td><kbd>GLO</kbd> again</td><td>Setup</td><td>Colors · USB out · LEDs · Sync (see Connect)</td></tr>
-      <tr><td><kbd>SEQ</kbd></td><td>Pattern</td><td>16 patterns on the white keys. Hold one and tap another: copy.</td></tr>
+      <tr><td><kbd>SEQ</kbd></td><td>Pattern</td><td>16 patterns on the white keys. A tap picks one (playing: it comes in at the next bar) and ends song mode: the song’s pattern plays out, then yours; on SONG its start slot twice brings the song back. Hold one and tap another: copy. Hold one and press <kbd>ENV</kbd>, then <kbd>ENV</kbd> again: its kit goes to all 16 patterns (notes kept).</td></tr>
       <tr><td><kbd>SEQ</kbd> again</td><td>Song</td><td>Pattern · Repeats per position. Hold <kbd>SEQ</kbd>: fill the song with every pattern that has notes.</td></tr>
       <tr><td><kbd>SAVE</kbd></td><td>Library</td><td>16 songs. <kbd>SAVE</kbd> again: save. Hold a white key: load.</td></tr>
     </table>
     <p class="note">Random styles: four, break, euclid, electro, hip hop, glitch, idm, trap, clicks, dnb, dub, garage,
-      footwork, ambient.</p>
+      footwork, ambient, and three for synths only: <b>melody</b> (IDM, after Aphex Twin, Orbital, Squarepusher: a sparse pedal bass, a slow pad,
+      an arp of the mode's colours in eighths and 5 to 9 steps turning against the bar, now and then a sad line
+      above, no glide), <b>minimal</b> (after Steve Reich: a short cell on S, the same cell a step
+      longer on H, so the two drift apart and meet again, a pulse below and a second cell in an odd length) and
+      <b>drone</b> (a root, a fifth and colours, held for many seconds on slow tracks of 16, 15, 13 and 11 steps,
+      most notes only every second or fourth round: nothing comes back for minutes). They roll four synths in one key and mode; rolling one track keeps the key.</p>
+  </section>
+
+  <section>
+    <h2 data-caps="SYNTH VOICES">Synth voices</h2>
+    <p>Any sound slot can be a synth that plays notes: bass lines, plucks, leads, pads. Turn <kbd>PRESETS</kbd>
+      past the percussion to the T sounds (T01 rubber to T12 grit), or on the Synth page turn <b>VOICE</b> (knob 1 of
+      the first column) up to <b>SYNTH</b>; turned back down it is a drum again. A synth sits in a track like any
+      other sound, so a track can mix drums and notes.</p>
+    <p>The steps play the notes: <b>Note</b> and <b>Octave</b> on the Pitch page (<kbd>SCL</kbd>), the length on the
+      Groove page. On a synth, <b>Bend</b> becomes <b>Filter</b>, how far each note opens the filter (0 none,
+      negative closes it), and <b>Rate</b> becomes <b>F.Decay</b>, how long that takes: an accent per step.
+      Tune, Decay, Tone (the filter) and Morph on the Sound page, the LFOs, FM, PITCH and the dice work on it too;
+      the dice keep its notes.</p>
+    <p><b>Keyboard:</b> hold <kbd>SCL</kbd> on any page, or tap it again on the Pitch page. The screen shows a piano
+      with a black KEYBOARD banner and the title reads KEYS; the <kbd>SCL</kbd> light blinks slowly all the while. Now all 27 keys play
+      the selected track chromatically, the C key (the fifth white key) its own note. <kbd>OCT-</kbd> and
+      <kbd>OCT+</kbd> shift an octave (±3; a step keeps notes from two octaves down to three up, higher ones are recorded an octave lower), KNOB 1 picks the track, KNOB 2 the octave, KNOB 3 and 4 stay the next
+      note's bend (Filter on a synth). With <kbd>REC</kbd> on and playing, each note lands on the nearest step with
+      its pitch. <kbd>FX</kbd> held still fires the punch-ins. <kbd>SCL</kbd> again, or any other page: the keys
+      are steps again.</p>
+    <p>A synth is one of four <b>machines</b>, each with its own Color. All of them drift a little, like two analogue
+      oscillators, and run warm into the filter. The filter envelope also moves the machine's timbre, so a note
+      opens and settles.</p>
+    <ul>
+      <li><b>DUAL</b> Two saws. Color up to half: the second one detunes, up to 30 cents. Past half: a sync voice
+        sweeps in, its pitch ratio falling with the filter envelope (the classic sync lead).</li>
+      <li><b>PULSE</b> Two pulses a few cents apart, each breathing on its own slow PWM. Color narrows them.</li>
+      <li><b>TONE</b> Phase-modulated sines: Color is the FM, from a pure sine through electric piano and brass to
+        bells. The brightness falls with the filter envelope.</li>
+      <li><b>BITS</b> A chip. Color goes from a 4-bit triangle to stepped pulses (50, 25, 12.5 %), with fewer
+        steps per cycle as it goes up: from clean to crumbled. Its sub is square.</li>
+    </ul>
+    <table>
+      <tr><th>COLUMN</th><th>KNOB 1 · 2 · 3 · 4</th></tr>
+      <tr><td>OSC</td><td>Voice · Note (the key it plays, a C) · Machine (dual, pulse, tone, bits) · Color (what moves in
+        the machine, see above)</td></tr>
+      <tr><td>MORE</td><td>Sub (an octave below) · Noise · Glide (slides from the note before, when that still sounds)</td></tr>
+      <tr><td>FILTER</td><td>Low, band or high pass · Cutoff · Resonance · Envelope (octaves up, or down)</td></tr>
+      <tr><td>ENV</td><td>Attack · Decay · Filter decay</td></tr>
+      <tr><td>OUT</td><td>EQ · EQ gain · Drive · Level</td></tr>
+    </table>
+    <p><b>In the dice:</b> holding <kbd>ARP</kbd> on RANDOM (everything and the kit) now and then puts a synth on P,
+      written for the style: off-beat basses and stabs in four, acid in electro, kick-locked basses in hip hop, dub
+      and garage, a reese in dnb, bells and arps in idm, pads in ambient. One key per pattern; slot 2 is a brighter
+      take of it (MORPH opens the synth), slots 3 and 4 stay percussion. Rolling P alone writes a new line in the
+      same key. Most rolls still give plain drums.</p>
+    <p><b>Morph:</b> a synth morphs smoothly to another synth of its track. If its morph target is a drum,
+      it morphs to its own open take instead: filter wide open, more colour and bite.</p>
+    <p class="note">Each track plays one note at a time. A song with synth sounds needs PlayLoop FM 2.2 or later.</p>
   </section>
 
   <section>
@@ -245,21 +302,24 @@
       framed: all tracks, until you tap <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>. Tap the same key again
       for all tracks. Holding a track key while you turn works too.</p>
     <ul>
-      <li><kbd>KNOB 1</kbd> Shape: sine, triangle, ramp, square, S+H (a new value each cycle), drift (a slow random
-        glide), per hit (a new value for every note).</li>
-      <li><kbd>KNOB 2</kbd> Rate: 1/16 to 8 bars per cycle.</li>
-      <li><kbd>KNOB 3</kbd> Target. On the notes: level, pitch, pan, delay, decay, tone, chance. Then the punch-in
+      <li><kbd>KNOB 1</kbd> Target. On the notes: level, pitch, pan, delay, decay, tone, chance. Then the punch-in
         effects, each with its picture. A track's own LFO only offers what works on one track: REPEAT, ROLL, SKIP
         (its steps) and FM, PITCH, MORPH (its notes). The LFO for all tracks offers all 16: FILTER, CRUSH, FUZZ, RING
         sweep the whole mix; REVERSE, TAPE, ECHO, SPEW, SWEEP, HALF, REPEAT, ROLL, SKIP switch on in the top of the
-        wave, at their own setting from the FX page.</li>
+        wave, at their own setting from the FX page. When the track (or, for all tracks, any track) has a synth,
+        the synth's own values follow: MACHINE, COLOR, SUB, NOISE, GLIDE, RESO, F.ENV, DRIVE, set afresh for each
+        note.</li>
+      <li><kbd>KNOB 2</kbd> Shape: sine, triangle, ramp, square, S+H (a new value each cycle), drift (a slow random
+        glide), per hit (a new value for every note).</li>
+      <li><kbd>KNOB 3</kbd> Rate: 1/16 to 8 bars per cycle.</li>
       <li><kbd>KNOB 4</kbd> Depth, -100 to +100 (minus turns the wave over). For switching effects it sets how
         often they come on.</li>
     </ul>
     <p>Each row shows its wave with a dot where the music is. A <b>∿</b> in the top bar means an LFO is at work. The
       LFOs are saved with the song. A punch-in you hold by hand wins over its LFO.
-      A REPEAT or ROLL that starts where a track has no note holds on to that track's last note, so it never goes
-      silent.</p>
+      A track's own REPEAT or ROLL that starts where the track has no note holds on to its last note, so it never goes
+      silent. A REPEAT or ROLL punched in for all tracks takes the tracks with a note where it starts; where none
+      has one, the last moment that sounded.</p>
   </section>
 
   <section>
@@ -315,9 +375,22 @@
         </table>
         <h3>Controllers</h3>
         <p><b>Launchpad</b> Mini MK3, Pro MK3 or X, and <b>monome grid</b> (64 or 128), in <kbd>GRID</kbd>: steps on
-          top, punch-ins below, mute and morph beside them. Hold a track pad and tap a step: the track ends there. <b>SMC-PAD</b>: punch-ins in <kbd>GRID</kbd>, the four
+          top, punch-ins below them; track select, mute and the four drum pads (K S over H P, played live, recorded with
+          <kbd>REC</kbd>) beside the steps; the 16 patterns bottom right, in orange against the yellow punch-ins: tap
+          one to play it next (at the bar line, it blinks until then; at once when stopped). Morph in the right column.
+          Hold a track pad and tap a step: the track ends there. Top row: play, REC, the arrows <b>left</b> and
+          <b>right</b> (blue) undo and redo as the FM-1's UNDO, <b>Drums</b> (red) rolls the whole kit wide as holding
+          <kbd>ENV</kbd> on SOUND, <b>Keys</b> (orange) rolls the whole pattern with its kit as holding <kbd>ARP</kbd>
+          on RANDOM. On a monome 128 the right half's first six pads: play, REC, pattern dice, kit dice, undo, redo. <b>SMC-PAD</b>: punch-ins in <kbd>GRID</kbd>, the four
           middle pads play K S H P in <kbd>DRUM</kbd>; press both lower corner pads to switch. The FM-1 gives no
           power: use a powered USB-C hub with PD passthrough. GRID and DRUM reset at power-on.</p>
+        <h3>Notes in</h3>
+        <p>A drum pad (Roland SPD, a drum module) on the MIDI IN jack, or a computer over USB, plays K S H P with
+          velocity; with <kbd>REC</kbd> on, the hits are recorded. Channel: <b>Setup</b>, hold <kbd>K</kbd> and turn
+          KNOB 4 (<kbd>OFF</kbd>, 1–16; default 10). General MIDI drums go where they belong: 36 kick, 38/40 snare,
+          37 rim, 39 clap, 42/44/46 hats, 49 crash (H), toms on P. Any other note: note mod 16, in the order
+          K1–K4, S1–S4, H1–H4, P1–P4. Setup shows the last note and where it went. A DIN pad needs a DIN-to-3.5 mm
+          MIDI adapter (the same as for clock).</p>
       </div>
     </div>
   </section>
@@ -327,7 +400,24 @@
     <p>This page, <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>, shows the FM-1's screen big, on an iPad, phone or computer, over the USB cable. On iPad and
       iPhone open it in the <b>MIDIWeb Browser</b> app; on a computer use Chrome or Edge. Plug in the FM-1, press
       <b>Connect</b> and allow MIDI with SysEx. The mirrored screen is a touchscreen: touch a cell to press its
-      key, slide up or down on a held punch-in to set its amount. Tap beside the picture to hide the bar.</p>
+      key, slide up or down on a held punch-in to set its amount. In full screen the bar goes away; tap beside the picture to bring it back.</p>
+    <p><b>Library:</b> in the bar, <b>LIBRARY</b> then <b>SAVE KIT</b> saves the kit of the pattern on screen (all 16 sounds and
+      their tune, decay, tone and morph target) as a file on your computer or iPad. <b>LOAD KIT</b> puts a saved kit into
+      the pattern on screen; its notes stay, and <kbd>UNDO</kbd> on the FM-1 brings back the kit it had. Share kit
+      files with other PlayLoop FM users. <b>SAVE SONG</b> saves the song you are working on as a file (.plsong); <b>LOAD SONG</b>
+      sends one back. The FM-1 asks first (<kbd>ENV</kbd>: load it, any other key: keep yours), as your unsaved work
+      goes; <kbd>SAVE</kbd> on the FM-1 then puts the loaded song in the library. Songs from older PlayLoop FM versions load as they always did.</p>
+    <p><b>Backup:</b> <b>BACKUP</b> then <b>BACKUP ALL</b> saves all 16 library
+      songs and your user sounds and settings as one zip. <b>RESTORE</b> puts a backup back (the zip, or its files
+      if your computer unpacked it): the FM-1 asks once, then all 16 places become the backup's, an empty one
+      emptied too.</p>
+    <p><b>WAV:</b> <b>WAV</b> in the bar takes the song from the FM-1 and plays it here, with PlayLoop's own sound
+      engine, faster than real time. If the song has a song chain, choose <b>PATTERNS</b> or <b>SONG</b>.
+      PATTERNS gives each pattern in use as its own WAV, exactly one loop long and seamless: the start already
+      holds the reverb and echo of the loop before, so it loops cleanly in a sampler or DAW (several come as a zip).
+      SONG gives the chain once through from its first step, with 5 seconds after it to ring out. 44.1 kHz, 24 bit,
+      the mutes as on the FM-1. What is saved is in it: notes, kits, mix, recorded punch-ins, LFOs. What your hands
+      do live (a held punch-in, a knob turned while it plays) is not, and evolve stays off.</p>
   </section>
 
   <section>
@@ -346,9 +436,21 @@
 </article>
 <div id="bar">
   <div id="status" aria-live="polite"></div>
-  <button id="soft" aria-pressed="true" aria-label="Sharp or soft pixels"></button>
   <button id="full" aria-label="Fullscreen"></button>
-  <button id="connect2" aria-label="Reconnect"></button>
+  <button id="lib" class="kit" aria-label="Library: save or load a kit or a song"></button>
+  <button id="kitsave" class="ask m-lib" aria-label="Save the kit to a file"></button>
+  <button id="kitload" class="ask m-lib" aria-label="Load a kit from a file"></button>
+  <button id="songsave" class="ask m-lib" aria-label="Save the song to a file"></button>
+  <button id="songload" class="ask m-lib" aria-label="Load a song from a file"></button>
+  <button id="backup" class="ask m-bak" aria-label="Back up the whole library to a file"></button>
+  <button id="restore" class="ask m-bak" aria-label="Restore the whole library from a backup"></button>
+  <input id="songfile" type="file" accept=".plsong,.zip,application/zip,application/octet-stream" hidden>
+  <input id="kitfile" type="file" accept=".json,application/json" hidden>
+  <button id="wav" class="kit" aria-label="Download the patterns or the song as WAV"></button>
+  <button id="bak" class="kit" aria-label="Backup: save or restore the whole library"></button>
+  <button id="wavpat" class="ask m-wav" aria-label="WAV of each pattern, one loop each"></button>
+  <button id="wavsong" class="ask m-wav" aria-label="WAV of the song, once through"></button>
+  <button id="menuno" class="ask" aria-label="Close"></button>
 </div>
 <script>
 "use strict";
@@ -624,7 +726,11 @@ if (typeof document !== "undefined") {
   function sizeAll() {
     setHint(hintNow); setLabel(labelNow); setStatus(statusNow);
     const u = innerWidth < 520 ? 2 : 3;
-    pixCaps($("soft"), "PIXEL", u); pixCaps($("full"), "FULL", u); pixCaps($("connect2"), "RESET", u);
+    pixCaps($("full"), "FULLSCREEN", u);
+    pixCaps($("lib"), "LIBRARY", u); pixCaps($("wav"), "WAV", u); pixCaps($("bak"), "BACKUP", u);
+    pixCaps($("kitsave"), "SAVE KIT", u); pixCaps($("kitload"), "LOAD KIT", u);
+    pixCaps($("songsave"), "SAVE SONG", u); pixCaps($("songload"), "LOAD SONG", u); pixCaps($("backup"), "BACKUP ALL", u); pixCaps($("restore"), "RESTORE", u);
+    pixCaps($("wavpat"), "PATTERNS", u); pixCaps($("wavsong"), "SONG", u); pixCaps($("menuno"), "X", u);
     pixText($("credit"), "Roobert by Panic, CC BY 4.0", 1, 0);
   }
 
@@ -698,14 +804,16 @@ if (typeof document !== "undefined") {
   let inMsgs = 0, firmware = "", helloTimer = 0, wantAll = true, lastPortNames = "";
   const st = { bits: new Uint8Array(30 * SIZE), px, ink: 0xFF000000, paper: 0xFFFFFFFF };
   const cs = new Uint16Array(256);
-  let mode = "auto", seenAt = 0, connectedAt = 0;   // auto: both fast hellos until one answers; cells, fast, slow
+  let mode = "auto", seenAt = 0, connectedAt = 0, slowTries = 0;   // auto: both fast hellos until one answers; cells, fast, slow
   const FM1 = /playloop|tapform|fm-?1|felucca|frasil|m-?vave|sloop|skiff|jiant|melodee|choral/i;
 
   function status() {
     const live = lastRow > 0 && performance.now() - lastRow < 4000;   // nothing received yet: not live (page just opened)
     body.classList.toggle("live", live || rows > 0);
     if (!midi) return;
-    const dev = outs.map((o) => o.name).join(", ");
+    // the firmware's own name once it answered (PLAYLOOP FM 2.0.2); the port's name can be an old one the computer
+    // kept (macOS remembers what the FM-1 was called under another firmware, e.g. FRASIL FM-1)
+    const dev = firmware || outs.map((o) => o.name).join(", ");
     if (!outs.length) {
       setStatus("No FM-1 found. Check the cable.");
       setHint("No FM-1 found. Check the cable.\nMIDI outputs: " + ([...midi.outputs.values()].map((p) => p.name).join(", ") || "none"));
@@ -715,6 +823,9 @@ if (typeof document !== "undefined") {
       setHint(inMsgs ? "Connected to " + dev + ". The picture is coming." :
         "Connected to " + dev + ". Waiting for the FM-1.\nInputs: " + ([...midi.inputs.values()].map((p) => p.name).join(", ") || "none"));
       running(true);
+    } else if (kitNote && performance.now() - kitNoteAt < 6000) {
+      setStatus(kitNote);
+      running(false);
     } else {
       setStatus((firmware || dev) + (mode === "slow" ? ", slow format" : mode === "cells" ? ", colour cells" : "") +
         (live ? ", " + fps + " fps" : ", no picture"));
@@ -723,6 +834,7 @@ if (typeof document !== "undefined") {
   }
 
   const feed = splitter((m) => {
+    if (m[1] === 0x7D && m[2] === 0x46 && m[3] === 0x4B) { kitReply(m); return; }   // F0 7D 'F' 'K': kits
     if (mode === "auto" || mode === "cells") {
       const c = applyCells(cs, m);
       if (c) {
@@ -732,10 +844,10 @@ if (typeof document !== "undefined") {
         return;
       }
     }
-    if (mode === "auto" || mode === "fast") {
+    if (mode === "auto" || mode === "fast" || mode === "slow") {   // (slow: its fast probe answered after all)
       const f = applyFast(st, m);
       if (f) {
-        if (mode === "auto") { mode = "fast"; status(); }
+        if (mode !== "fast") { mode = "fast"; status(); }
         seenAt = performance.now(); lastRow = seenAt; rows++;
         if (f === "frame" || f === "colours") dirty = true;   // a whole picture: show it
         return;
@@ -743,7 +855,13 @@ if (typeof document !== "undefined") {
     }
     const r = apply(px, m);
     if (r === "row") { dirty = true; rows++; lastRow = performance.now(); }
-    else if (r && r.info) { firmware = r.info; touchable(/playloop/i.test(firmware)); status(); }
+    else if (r && r.info) {
+      firmware = r.info; touchable(/playloop/i.test(firmware));
+      if (/playloop/i.test(firmware) && mode === "slow") { mode = "fast"; wantAll = true; hello(); }   // it can: the fast one
+      const v = (firmware.match(/playloop fm (\d+)\.(\d+)\.(\d+)/i) || []).slice(1).map(Number);
+      body.classList.toggle("kits", v.length === 3 && (v[0] * 1e6 + v[1] * 1e3 + v[2]) >= 2000002);   // 2.0.2 on
+      status();
+    }
   });
 
   // --- touch (PlayLoop FM): the screen is the FM-1's; a finger on it presses what is drawn there, and with a
@@ -808,7 +926,10 @@ if (typeof document !== "undefined") {
     if (mode === "auto" && !seenAt && connectedAt && performance.now() - connectedAt > 3000) { mode = "slow"; wantAll = true; }
     if (mode === "auto" || mode === "cells") send(wantAll ? CELL_HELLO_ALL : CELL_HELLO);
     if (mode === "auto" || mode === "fast") send(wantAll ? FAST_HELLO_ALL : FAST_HELLO);
-    if (mode === "slow") send(wantAll ? HELLO_ALL : HELLO);
+    // slow: every 4th hello asks for the fast format instead (an FM-1 still starting up when the page connected,
+    // or a cable plugged in late, answers it then; firmwares without it ignore it and get the next slow hello)
+    if (mode === "slow") send(++slowTries % 4 === 0 ? FAST_HELLO_ALL : wantAll ? HELLO_ALL : HELLO);
+    if (!firmware && outs.length) send(ASK_INFO);    // (its name, until it says it)
     wantAll = false;
   }
 
@@ -821,7 +942,7 @@ if (typeof document !== "undefined") {
     for (const p of allIn) p.onmidimessage = ins.includes(p) ? (e) => { inMsgs++; feed(e.data); } : null;
     const names = outs.map((p) => p.id).join("|");
     if (names !== lastPortNames) {                                   // new device: everything again
-      lastPortNames = names; wantAll = true; firmware = ""; touchable(false); mode = "auto"; seenAt = 0; connectedAt = performance.now();
+      lastPortNames = names; wantAll = true; firmware = ""; touchable(false); body.classList.remove("kits"); mode = "auto"; seenAt = 0; connectedAt = performance.now();
       send(ASK_INFO);
     }
     hello();
@@ -852,27 +973,401 @@ if (typeof document !== "undefined") {
     try { await navigator.wakeLock?.request("screen"); } catch (e) {}
   }
 
+  // --- kits (PlayLoop FM 2.0.2): the kit of the pattern on screen to a file and back, a sound at a time
+  // (F0 7D 'F' 'K'; the FM-1 takes one message at a time, so each waits for its answer)
+  let kitNote = "", kitNoteAt = 0, kitWait = null, kitBusy = false;
+  function note(s) { kitNote = s; kitNoteAt = performance.now(); status(); }
+  function kitReply(m) { if (kitWait && kitWait(m)) kitWait = null; }   // (a waiter takes only its own kind)
+  function ask(msg, what) {                      // send, wait for the answer of that kind; again twice if none
+    return new Promise((ok, no) => {
+      let tries = 0, timer = 0;
+      const go = () => {
+        if (++tries > 3) { kitWait = null; no(new Error("The FM-1 did not answer.")); return; }
+        kitWait = (m) => { if (m[4] !== what) return false; clearTimeout(timer); ok(m); return true; };
+        send(msg);
+        timer = setTimeout(go, 700);
+      };
+      go();
+    });
+  }
+  function pack7(b) {
+    const o = [];
+    for (let i = 0; i < b.length; i += 7) {
+      let h = 0; const part = b.slice(i, i + 7);
+      part.forEach((v, k) => { h |= (v >> 7) << k; });
+      o.push(h, ...part.map((v) => v & 127));
+    }
+    return o;
+  }
+  function unpack7(m) {
+    const o = [];
+    for (let i = 0; i < m.length;) { const h = m[i++]; for (let k = 0; k < 7 && i < m.length; k++) o.push(m[i++] | ((h >> k) & 1) << 7); }
+    return o;
+  }
+  const TRK = "KSHP";
+  function soundOf(raw, i) {                     // bytes -> { track, slot, name, params, tune, decay, tone, morphTo }
+    const n = raw[0], dv = new DataView(Uint8Array.from(raw).buffer);
+    const name = String.fromCharCode(...raw.slice(1, 13).filter((c) => c)).trim();
+    const params = []; for (let k = 0; k < n; k++) params.push(dv.getFloat32(13 + 4 * k, true));   // (exact: back to the same bits)
+    const s8 = (v) => (v << 24) >> 24, at = 13 + 4 * n;
+    return { track: TRK[i >> 2], slot: (i & 3) + 1, name, params, tune: s8(raw[at]), decay: s8(raw[at + 1]),
+             tone: s8(raw[at + 2]), morphTo: (raw[at + 3] & 3) + 1 };
+  }
+  function rawOf(s, n) {
+    if (!Array.isArray(s.params) || s.params.length !== n) throw new Error("This kit is for another PlayLoop FM version.");
+    const b = new Uint8Array(1 + 12 + 4 * n + 4), dv = new DataView(b.buffer);
+    b[0] = n;
+    String(s.name || "").slice(0, 11).split("").forEach((c, k) => { b[1 + k] = c.charCodeAt(0) & 127; });
+    s.params.forEach((v, k) => dv.setFloat32(13 + 4 * k, +v, true));
+    const at = 13 + 4 * n;
+    b[at] = (s.tune | 0) & 255; b[at + 1] = (s.decay | 0) & 255; b[at + 2] = (s.tone | 0) & 255; b[at + 3] = ((s.morphTo | 0) - 1) & 3;
+    return [...b];
+  }
+  async function kitSave() {
+    if (kitBusy || !outs.length) return;
+    kitBusy = true;
+    try {
+      const sounds = []; let pattern = 0;
+      for (let i = 0; i < 16; i++) {
+        note("Saving the kit: sound " + (i + 1) + " of 16");
+        const m = await ask([0xF0, 0x7D, 0x46, 0x4B, 1, i, 0xF7], 2);
+        pattern = m[6];
+        sounds.push(soundOf(unpack7([...m.slice(7, -1)]), i));
+      }
+      const kit = { format: "playloop-fm-kit", version: 1, firmware, pattern, sounds };
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(kit, null, 1)], { type: "application/json" }));
+      a.download = "PlayLoop kit " + String(pattern).padStart(2, "0") + ".json";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      note("Kit of pattern " + pattern + " saved");
+    } catch (e) { note(e.message); }
+    kitBusy = false;
+  }
+  async function kitLoad(file) {
+    if (kitBusy || !outs.length) return;
+    kitBusy = true;
+    try {
+      const kit = JSON.parse(await file.text());
+      if (kit.format !== "playloop-fm-kit" || !Array.isArray(kit.sounds) || kit.sounds.length !== 16)
+        throw new Error("This is not a PlayLoop FM kit.");
+      const first = await ask([0xF0, 0x7D, 0x46, 0x4B, 1, 0, 0xF7], 2);   // the FM-1's number of parameters
+      const n = unpack7([...first.slice(7, -1)])[0];
+      for (let i = 0; i < 16; i++) {
+        note("Loading the kit: sound " + (i + 1) + " of 16");
+        const m = await ask([0xF0, 0x7D, 0x46, 0x4B, 3, i, ...pack7(rawOf(kit.sounds[i], n)), 0xF7], 4);
+        if (!m[6]) throw new Error("The FM-1 did not take sound " + (i + 1) + ".");
+      }
+      const d = await ask([0xF0, 0x7D, 0x46, 0x4B, 5, 0xF7], 6);
+      note("Kit loaded into pattern " + d[5] + " (UNDO on the FM-1 brings back the old one)");
+    } catch (e) { note(e.message); }
+    kitBusy = false;
+  }
+  // ---- WAV (2.0.2): the song comes over (F0 7D 'F' 'K' 07 / 09, see fm1_mirror.h), this page plays it with
+  // PlayLoop's own engine (playloop.wasm, the same C) as fast as it renders, and saves it. Loopable: a whole
+  // loop is played first and the second one kept, so its start holds the tails of the end (reverb, echo).
+  let wasmBytes = null, wavSong = null;
+  async function songFetch() {
+    const h = await ask([0xF0, 0x7D, 0x46, 0x4B, 7, 0xF7], 8);
+    const len = h[5] | h[6] << 7 | h[7] << 14, sum = h[8] | h[9] << 7 | h[10] << 14;
+    if (!len) throw new Error("The FM-1 had no song to give.");
+    const b = new Uint8Array(len);
+    for (let off = 0; off < len;) {
+      note("WAV: getting the song, " + Math.round(off / len * 100) + "%");
+      let m = null;
+      for (let t = 0; t < 3 && !m; t++) {
+        const r = await ask([0xF0, 0x7D, 0x46, 0x4B, 9, off & 127, off >> 7 & 127, off >> 14 & 127, 0xF7], 10);
+        if ((r[5] | r[6] << 7 | r[7] << 14) === off) m = r;    // (a late answer to an earlier piece: again)
+      }
+      if (!m) throw new Error("The FM-1 did not answer.");
+      const part = unpack7([...m.slice(8, -1)]);
+      b.set(part.slice(0, len - off), off);
+      off += Math.min(part.length, len - off);
+      if (!part.length) throw new Error("The song came over incomplete.");
+    }
+    if ((b.reduce((a, v) => a + v, 0) & 0x1FFFFF) !== sum) throw new Error("The song changed on the way. Try again.");
+    return { bytes: b, pattern: h[11], mutes: h[12] };
+  }
+  async function engine() {
+    if (!wasmBytes) wasmBytes = await (await fetch("playloop.wasm")).arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+    const W = instance.exports;
+    W.emu_flash_blank(); W.emu_init(44100, 0);
+    return W;
+  }
+  async function wavStart() {
+    if (kitBusy || !outs.length) return;
+    kitBusy = true;
+    try {
+      const sg = await songFetch(), W = await engine();
+      new Uint8Array(W.memory.buffer, W.emu_export_buf(), sg.bytes.length).set(sg.bytes);
+      const chain = W.emu_export_info(sg.bytes.length);
+      if (chain < 0) throw new Error("This song could not be read.");
+      sg.used = W.emu_export_used() || 1 << sg.pattern;
+      const np = [...Array(16).keys()].filter((i) => sg.used >> i & 1).length;
+      wavSong = sg;
+      if (chain > 0) {                           // both are there: ask
+        menu("wav");
+        note("WAV: the patterns (" + np + ", each its own loop) or the song?");
+      } else { kitBusy = false; await wavPick(0); return; }
+    } catch (e) { note(e.message); }
+    kitBusy = false;
+  }
+  // a pattern: a whole loop first, the second kept (it loops). The song: from its first step, once through, then
+  // 5 s to ring out.
+  async function wavRender(sg, song, slot) {
+    const W = await engine(), SR = 44100, TAIL = 5 * SR;
+    new Uint8Array(W.memory.buffer, W.emu_export_buf(), sg.bytes.length).set(sg.bytes);
+    const ticks = W.emu_export_start(sg.bytes.length, song, slot, sg.mutes);
+    if (ticks <= 0) throw new Error("This song could not be read.");
+    const lead = W.emu_export_lead(), loop = Math.round(ticks * W.emu_export_step()), bpm = W.emu_export_bpm();
+    const skip = song ? lead : lead + loop, n = song ? loop + TAIL : loop, total = skip + n;
+    const L = new Float32Array(n), R = new Float32Array(n);
+    for (let at = 0; at < total;) {
+      const k = Math.min(4096, total - at), from = at - skip;
+      W.emu_export_audio(k);
+      if (from + k > 0) {
+        const s0 = Math.max(0, -from);
+        L.set(new Float32Array(W.memory.buffer, W.emu_left(), k).subarray(s0), from + s0);
+        R.set(new Float32Array(W.memory.buffer, W.emu_right(), k).subarray(s0), from + s0);
+      }
+      at += k;
+      if ((at & 0x3FFFF) < 4096) await new Promise((ok) => setTimeout(ok, 0));
+    }
+    const bars = ticks / 16, len = (Number.isInteger(bars) ? bars : bars.toFixed(2)) + (bars === 1 ? " bar" : " bars");
+    return { name: "PlayLoop " + (song ? "song" : "P" + String(slot + 1).padStart(2, "0")) + " " + bpm + "bpm " + len + ".wav",
+      data: wav24(L, R, SR) };
+  }
+  function download(name, bytes, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  function wav24(L, R, sr) {                     // 24-bit PCM stereo, as bytes
+    const n = L.length, buf = new ArrayBuffer(44 + n * 6), v = new DataView(buf), b = new Uint8Array(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
+    str(0, "RIFF"); v.setUint32(4, 36 + n * 6, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 6, true);
+    v.setUint16(32, 6, true); v.setUint16(34, 24, true); str(36, "data"); v.setUint32(40, n * 6, true);
+    for (let i = 0, o = 44; i < n; i++) for (const x of [L[i], R[i]]) {
+      const s = Math.round(Math.max(-1, Math.min(1, x)) * 8388607);
+      b[o++] = s & 255; b[o++] = s >> 8 & 255; b[o++] = s >> 16 & 255;
+    }
+    return b;
+  }
+  const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ c >>> 1 : c >>> 1; return c; });
+  function zip(files) {                          // stored (WAVs barely shrink): local headers, the directory, its end
+    const parts = [], dir = [], enc = new TextEncoder();
+    let off = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name); let c = -1;
+      for (let i = 0; i < f.data.length; i++) c = CRC[(c ^ f.data[i]) & 255] ^ c >>> 8;
+      c = ~c >>> 0;
+      const h = new DataView(new ArrayBuffer(30)), d = new DataView(new ArrayBuffer(46));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, c, true);
+      h.setUint32(18, f.data.length, true); h.setUint32(22, f.data.length, true); h.setUint16(26, name.length, true);
+      d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint16(8, 0x0800, true);
+      d.setUint32(16, c, true); d.setUint32(20, f.data.length, true); d.setUint32(24, f.data.length, true);
+      d.setUint16(28, name.length, true); d.setUint32(42, off, true);
+      parts.push(new Uint8Array(h.buffer), name, f.data); dir.push(new Uint8Array(d.buffer), name);
+      off += 30 + name.length + f.data.length;
+    }
+    const size = dir.reduce((a, x) => a + x.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, size, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...dir, new Uint8Array(e.buffer)], { type: "application/zip" });
+  }
+  async function wavPick(song) {
+    menu("");
+    const sg = wavSong; wavSong = null;
+    if (!sg || kitBusy) return;
+    kitBusy = true;
+    try {
+      if (song) {
+        note("WAV: playing the song");
+        const f = await wavRender(sg, 1, 0);
+        download(f.name, f.data, "audio/wav");
+        note("Saved " + f.name);
+      } else {
+        const slots = [...Array(16).keys()].filter((i) => sg.used >> i & 1), files = [];
+        for (const [j, i] of slots.entries()) {
+          note("WAV: pattern " + (i + 1) + " (" + (j + 1) + " of " + slots.length + ")");
+          files.push(await wavRender(sg, 0, i));
+        }
+        if (files.length === 1) download(files[0].name, files[0].data, "audio/wav");
+        else download("PlayLoop patterns.zip", zip(files), "application/zip");
+        note("Saved " + (files.length === 1 ? files[0].name : files.length + " pattern loops (zip)"));
+      }
+    } catch (e) { note(e.message); }
+    kitBusy = false;
+  }
+  // ---- songs (2.0.2): the song in work to a file and back, the whole library as a backup (fm1_mirror.h)
+  function menu(name) {
+    body.classList.remove("menu", "m-lib", "m-bak", "m-wav");
+    if (name) body.classList.add("menu", "m-" + name);
+  }
+  const sum21 = (b) => b.reduce((a, v) => a + v, 0) & 0x1FFFFF;
+  async function readBlob(req, label) {          // a request answered by a head (08), then the pieces (09)
+    const h = await ask(req, 8);
+    const len = h[5] | h[6] << 7 | h[7] << 14, sum = h[8] | h[9] << 7 | h[10] << 14;
+    const b = new Uint8Array(len);
+    for (let off = 0; off < len;) {
+      if (label) note(label + Math.round(off / len * 100) + "%");
+      let m = null;
+      for (let t = 0; t < 3 && !m; t++) {
+        const r = await ask([0xF0, 0x7D, 0x46, 0x4B, 9, off & 127, off >> 7 & 127, off >> 14 & 127, 0xF7], 10);
+        if ((r[5] | r[6] << 7 | r[7] << 14) === off) m = r;
+      }
+      if (!m) throw new Error("The FM-1 did not answer.");
+      const part = unpack7([...m.slice(8, -1)]);
+      if (!part.length) throw new Error("It came over incomplete.");
+      b.set(part.slice(0, len - off), off);
+      off += Math.min(part.length, len - off);
+    }
+    if (sum21(b) !== sum) throw new Error("It changed on the way. Try again.");
+    return { bytes: b, pattern: h[11], mutes: h[12] };
+  }
+  function answer(kind, ms) {                    // the FM-1's 0F for this kind (the second one: the question answered)
+    return new Promise((ok, no) => {
+      const t = setTimeout(() => { kitWait = null; no(new Error("No answer on the FM-1.")); }, ms);
+      kitWait = (m) => { if (m[4] !== 15 || m[5] !== kind) return false; clearTimeout(t); ok(m[6]); return true; };
+    });
+  }
+  async function upload(bytes, kind, slot, label) {   // the bytes into the FM-1, then what they are; its state
+    for (let off = 0; off < bytes.length; off += 128) {
+      if (label) note(label + Math.round(off / bytes.length * 100) + "%");
+      const part = [...bytes.slice(off, off + 128)];
+      let ok = false;
+      for (let t = 0; t < 3 && !ok; t++) {
+        const r = await ask([0xF0, 0x7D, 0x46, 0x4B, 0x0C, off & 127, off >> 7 & 127, off >> 14 & 127, ...pack7(part), 0xF7], 0x0D);
+        ok = (r[5] | r[6] << 7 | r[7] << 14) === off && r[8] === 1;
+      }
+      if (!ok) throw new Error("The FM-1 did not take it.");
+    }
+    const n = bytes.length, s = sum21(bytes);
+    const r = await ask([0xF0, 0x7D, 0x46, 0x4B, 0x0E, kind, slot, n & 127, n >> 7 & 127, n >> 14 & 127, s & 127, s >> 7 & 127, s >> 14 & 127, 0xF7], 0x0F);
+    if (r[6] !== 2) return r[6];
+    note(kind === 1 ? "Answer on the FM-1: ENV loads the song, any other key keeps yours" :
+      "Answer on the FM-1: ENV replaces all 16 songs, any other key keeps them");
+    return answer(kind, 25000);
+  }
+  const isSong = (b) => b.length > 8 && b[0] === 0x50 && b[1] === 0x4C && b[2] === 0x53 && (b[3] === 0x31 || b[3] === 0x32);   // PLS1 / PLS2
+  const today = () => new Date().toISOString().slice(0, 10);
+  async function busy(f) {
+    if (kitBusy || !outs.length) return;
+    kitBusy = true; menu("");
+    try { await f(); } catch (e) { note(e.message); }
+    kitBusy = false;
+  }
+  const songSave = () => busy(async () => {
+    const sg = await readBlob([0xF0, 0x7D, 0x46, 0x4B, 7, 0xF7], "Saving the song: ");
+    if (!sg.bytes.length) throw new Error("The FM-1 had no song to give.");
+    const name = "PlayLoop song " + sg.bytes[4] + "bpm " + today() + ".plsong";
+    download(name, sg.bytes, "application/octet-stream");
+    note("Saved " + name);
+  });
+  const songLoad = (bytes) => busy(async () => {
+    if (!isSong(bytes)) throw new Error("This is not a PlayLoop FM song.");
+    const st = await upload(bytes, 1, 0, "Sending the song: ");
+    note(st === 1 ? "Song loaded on the FM-1 (SAVE there puts it in the library)" : "The FM-1 kept its song");
+  });
+  const backup = () => busy(async () => {
+    const files = [];
+    for (let k = 1; k <= 16; k++) {
+      const sg = await readBlob([0xF0, 0x7D, 0x46, 0x4B, 0x0B, k, 0xF7], "Backup: song " + k + " of 16, ");
+      if (sg.bytes.length) files.push({ name: "song " + String(k).padStart(2, "0") + ".plsong", data: sg.bytes });
+    }
+    const u = await readBlob([0xF0, 0x7D, 0x46, 0x4B, 0x10, 0xF7], "Backup: user sounds, ");
+    if (u.bytes.length) files.push({ name: "user sounds.bin", data: u.bytes });
+    const name = "PlayLoop backup " + today() + ".zip";
+    download(name, zip(files), "application/zip");
+    note("Saved " + name + " (" + (files.length - (u.bytes.length ? 1 : 0)) + " songs)");
+  });
+  async function unzip(b) {                      // a zip's files (stored as backup writes them, or packed again)
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = {}, dec = new TextDecoder();
+    let at = 0;
+    while (at + 30 <= b.length && v.getUint32(at, true) === 0x04034b50) {
+      const flags = v.getUint16(at + 6, true), method = v.getUint16(at + 8, true), nl = v.getUint16(at + 26, true), xl = v.getUint16(at + 28, true);
+      let size = v.getUint32(at + 18, true);
+      const name = dec.decode(b.subarray(at + 30, at + 30 + nl)), start = at + 30 + nl + xl;
+      if (flags & 8) {                           // (sizes after the data: take them from the directory)
+        const end = b.length - 22, dir = v.getUint32(end + 16, true);
+        for (let d = dir; d < end && v.getUint32(d, true) === 0x02014b50;) {
+          const dn = v.getUint16(d + 28, true), off = v.getUint32(d + 42, true);
+          if (off === at) { size = v.getUint32(d + 20, true); break; }
+          d += 46 + dn + v.getUint16(d + 30, true) + v.getUint16(d + 32, true);
+        }
+      }
+      let data = b.slice(start, start + size);
+      if (method === 8) data = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+      else if (method !== 0) throw new Error("This zip is packed in a way the page cannot read.");
+      out[name.split("/").pop()] = data;
+      at = start + size + (flags & 8 ? (v.getUint32(start + size, true) === 0x08074b50 ? 16 : 12) : 0);
+    }
+    return out;
+  }
+  const restore = (f) => busy(async () => {      // f: file name -> bytes (a backup zip, or its files picked)
+    const songs = {};
+    for (const [n, d] of Object.entries(f)) { const m = n.match(/^song (\d\d)\.plsong$/); if (m && isSong(d)) songs[+m[1]] = d; }
+    if (!Object.keys(songs).length && !f["user sounds.bin"]) throw new Error("This is not a PlayLoop FM backup.");
+    const st = await upload(new Uint8Array(0), 2, 0, "");
+    if (st !== 1) { note("The FM-1 kept its library"); return; }
+    for (let k = 1; k <= 16; k++) {
+      const d = songs[k] || new Uint8Array(0);
+      if (await upload(d, 3, k, "Restoring song " + k + " of 16: ") !== 1) throw new Error("Song " + k + " was not taken. The library is part restored.");
+    }
+    if (f["user sounds.bin"] && await upload(f["user sounds.bin"], 4, 0, "Restoring the user sounds: ") !== 1) throw new Error("The user sounds were not taken.");
+    await upload(new Uint8Array(0), 5, 0, "");
+    note("Backup restored: " + Object.keys(songs).length + " songs");
+  });
+  $("songsave").onclick = (e) => { e.stopPropagation(); songSave(); };
+  $("backup").onclick = (e) => { e.stopPropagation(); backup(); };
+  let fileFor = "";
+  $("songload").onclick = (e) => { e.stopPropagation(); menu(""); fileFor = "song"; $("songfile").value = ""; $("songfile").click(); };
+  $("songload").addEventListener("click", () => { $("songfile").multiple = false; });
+  $("restore").onclick = (e) => { e.stopPropagation(); menu(""); fileFor = "restore"; $("songfile").multiple = true; $("songfile").value = ""; $("songfile").click(); };
+  $("songfile").onchange = async () => {
+    const list = [...$("songfile").files];
+    if (!list.length) return;
+    try {
+      if (fileFor !== "restore") { songLoad(new Uint8Array(await list[0].arrayBuffer())); return; }
+      let f = {};                                // a zip, or the backup's files themselves (a Mac may unpack it)
+      for (const file of list) {
+        const b = new Uint8Array(await file.arrayBuffer());
+        if (b[0] === 0x50 && b[1] === 0x4B) Object.assign(f, await unzip(b)); else f[file.name] = b;
+      }
+      restore(f);
+    } catch (e) { note(e.message); }
+  };
+  $("wav").onclick = (e) => { e.stopPropagation(); wavStart(); };
+  $("wavpat").onclick = (e) => { e.stopPropagation(); wavPick(0); };
+  $("wavsong").onclick = (e) => { e.stopPropagation(); wavPick(1); };
+  $("menuno").onclick = (e) => { e.stopPropagation(); menu(""); wavSong = null; };
+  $("lib").onclick = (e) => { e.stopPropagation(); if (!kitBusy) { menu("lib"); note("Library: save or load the kit of the pattern on screen, or the song"); } };
+  $("bak").onclick = (e) => { e.stopPropagation(); if (!kitBusy) { menu("bak"); note("Backup: all 16 library songs, user sounds and settings as one zip, or put one back"); } };
+  $("kitsave").onclick = (e) => { e.stopPropagation(); menu(""); kitSave(); };
+  $("kitload").onclick = (e) => { e.stopPropagation(); menu(""); $("kitfile").value = ""; $("kitfile").click(); };
+  $("kitfile").onchange = () => { const f = $("kitfile").files[0]; if (f) kitLoad(f); };
+
   const again = () => { if (midi) { wantAll = true; pickPorts(); } else connect(); };
   $("connect").onclick = again;
-  $("connect2").onclick = (e) => { e.stopPropagation(); again(); };
   $("full").onclick = (e) => {
     e.stopPropagation();
     const d = document, el = d.documentElement;
     if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
     else if (el.requestFullscreen || el.webkitRequestFullscreen) (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
-    body.classList.add("hide");
   };
-  function toggles() {
-    $("soft").setAttribute("aria-pressed", String(!body.classList.contains("soft")));
-  }
-  $("soft").onclick = (e) => {
-    e.stopPropagation(); body.classList.toggle("soft"); toggles();
-    try { localStorage.soft = body.classList.contains("soft") ? 1 : ""; } catch (x) {}
-  };
-  try { if (localStorage.soft) body.classList.add("soft"); } catch (e) {}
-  toggles();
-  // live: a tap beside the picture (the picture itself takes touch) brings the bar or sends it away
+  // the bar stays; only in full screen it goes away (a tap beside the picture brings it back there)
+  const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const onFull = () => body.classList.toggle("hide", isFull());
+  document.addEventListener("fullscreenchange", onFull);
+  document.addEventListener("webkitfullscreenchange", onFull);
+  try { delete localStorage.soft; } catch (e) {}   // (the PIXEL switch is gone: always sharp)
+  // full screen: a real tap beside the picture (the picture itself takes touch) brings the bar or sends it away
   body.addEventListener("click", (e) => {
+    if (!e.isTrusted || !isFull()) return;      // (not the kit file's download link, not outside full screen)
     if (body.classList.contains("live") && !e.target.closest("#bar") && (e.target !== cv || !touchOn)) body.classList.toggle("hide");
   });
   document.addEventListener("visibilitychange", async () => {

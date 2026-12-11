@@ -107,14 +107,17 @@ extern const fxdef_t FXDEF[NFX];
 
 /* ------------------------------------------------------------ LFOs (1.5): one for all tracks, one per track */
 enum { LS_SINE, LS_TRI, LS_RAMP, LS_SQUARE, LS_SH, LS_DRIFT, LS_HIT, NLSHAPE };
-enum { LT_OFF, LT_LEVEL, LT_PITCH, LT_PAN, LT_DELAY, LT_DECAY, LT_TONE, LT_CHANCE, LT_FX, NLTGT = LT_FX + NFXA };
+/* 2.2: after the effects the synth's own values (a synth's notes only; older firmware reads them as MORPH) */
+enum { SY_MACHINE, SY_COLOR, SY_SUB, SY_NOISE, SY_GLIDE, SY_RESO, SY_FENV, SY_DRIVE, NSYT };
+enum { LT_OFF, LT_LEVEL, LT_PITCH, LT_PAN, LT_DELAY, LT_DECAY, LT_TONE, LT_CHANCE, LT_FX, LT_SYN = LT_FX + NFXA,
+       NLTGT = LT_SYN + NSYT };
 #define NLFO (NTRK + 1)                  /* 0: all tracks; 1..4: K S H P */
 #define NLRATE 8                         /* 1/16 1/8 1/4 1/2 1 2 4 8 bars, always on the tempo */
 typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; dep -100..100 */
 
 /* ------------------------------------------------------------ the song state (saved) */
 typedef struct {
-    uint8_t vol, comp, drive, verb;      /* 0..100 */
+    uint8_t vol, comp, drive, verb;      /* 0..100; verb 101..200: SPACE 1..100 (2.2; older firmware: ROOM 100) */
 } mix_t;
 
 typedef struct {                         /* 1.3: a track's place in the mix (song-wide) */
@@ -161,6 +164,7 @@ typedef struct {                         /* settings (saved with the user sounds
     uint8_t usb_only;                    /* 1: the device's own output is silent while a computer records over USB */
     int8_t sync_ofs;                     /* PlayLoop FM BT: following a clock, the steps this many 2 ms early (<0) or
                                           * late (>0) against it (the leader's audio and ours apart); SELECT turns it */
+    uint8_t notes_ch;                    /* notes in (MIDI IN jack, USB from a computer): 0 off, else the channel 1..16 */
 } settings_t;
 
 extern song_t S;                         /* the working song */
@@ -222,6 +226,7 @@ void seq_start(void);
 void seq_stop(void);
 void seq_toggle(void);
 void seq_schedule(uint32_t extra);       /* call often: schedules notes up to Q.look ahead */
+extern uint32_t seq_stop_at;             /* stop the sequencer at this 16th (the browser's WAV), 0 never */
 void seq_apply_fx(void);                 /* live / recorded fx to the engine, every frame */
 float seq_step_samples(void);
 /* an outside MIDI clock (Sync FOLLOW, BT FOLLOW; the platform's main loop hands in F8 FA FB FC with their time) */
@@ -229,6 +234,11 @@ void seq_clock_in(uint8_t st, uint32_t at);
 int seq_following(void);
 float seq_ext_bpm(void);                 /* the followed tempo, 0 while no clock comes */
 void seq_trigger(int ch, const step_t *st, uint32_t when, float vm);
+#define SEQ_NO_PIT (-128)
+#define PIT_LO (-24)                     /* a step's note, semitones (2.2: up to +39, what its 6 bits hold) */
+#define PIT_HI 39
+#define KEYS_RANGE 60                    /* the keyboard: five octaves either way (OCT -3..+3) */
+void seq_hit_pit(int p);                /* the next audition / live note at this pitch (the keyboard) */
 void seq_audition(int ch, int snd);
 int ch_silent(int ch);
 void seq_hit_vol(int v);                 /* the next pad hits at volume v 1..8 (0: the track's own) */
@@ -250,19 +260,23 @@ void cond_set(step_t *st, int c);
 extern const int8_t COND[7][2];
 
 /* sounds */
+int mix_verb(void);                     /* the reverb, -100 (SPACE) .. 100 (ROOM) */
 void kit_send(int ch, int snd);          /* a sound of the pattern in use to the engine */
 void kit_send_slot(int n);               /* pattern n's kit */
 void kit_send_all(void);                 /* every pattern's kit */
 void kit_default(void);
 sound_t lab_factory(int n);
-int lab_first(int fam);                  /* first factory sound of a family 0..3 */
+#define LAB_TONE 4                       /* the synth voices' family (T, 2.2) */
+int lab_first(int fam);                  /* first factory sound of a family 0..3, LAB_TONE */
 int lab_family(char f);
 void lab_changed(int ch, int snd);       /* a value moved: mark, send, audition */
 void lab_dice(int ch, int snd, int strength);   /* 1 nudge, 2 mix, 3 wild */
+void lab_roll(int ch, int snd);                  /* the kit dice: one slot, wide */
 void lab_revert(int ch, int snd);
 int lab_store_user(int ch, int snd, int slot);  /* -1: no free slot */
 int lab_browse(int ch, int snd, int dir);       /* PRESETS: next / previous sound; returns the list index */
 void lab_browse_name(int ch, int snd, char *buf, int cap);
+int lab_browse_tag(int ch, int snd, char *tag, int cap);
 
 /* the sound lab's 18 values */
 typedef struct {
@@ -270,12 +284,18 @@ typedef struct {
     const char *name, *info;
     const char *const *list; uint8_t nlist;
     float lo, hi, mul, add; uint8_t zero;
-    uint8_t fmt;                         /* 0 hz, 1 ms, 2 pct, 3 semitones, 4 db, 5 one decimal, 6 list */
+    uint8_t fmt;                         /* 0 hz, 1 ms, 2 pct, 3 semitones, 4 db, 5 one decimal, 6 list, 7 note,
+                                            8 signed, one decimal */
     const void *alt;                     /* per mod mode (rate, amount) */
 } labp_t;
-extern const labp_t LABP[ENG_NPARAM];
-extern const uint8_t LAB_COLS[5][4];     /* the edit grid: 255 = empty */
-extern const char *const LAB_COLNAME[5];
+extern const labp_t LABP[ENG_NPARAM], LABP_S[ENG_NPARAM];   /* a drum's, a synth's (2.2) */
+extern const uint8_t LAB_COLS[5][4], LAB_COLS_S[5][4];       /* the edit grid: 255 = empty */
+extern const char *const LAB_COLNAME[5], *const LAB_COLNAME_S[5];
+static inline int lab_synth(const float *p) { return p[0] > 2.5f; }   /* a synth voice (2.2) */
+static inline const labp_t *lab_rows(const float *p) { return lab_synth(p) ? LABP_S : LABP; }
+int lab_col(int ch, int snd, int col, int i);          /* the value in that place of the edit grid, 255 empty */
+const char *lab_colname(int ch, int snd, int col);
+const char *lab_rowname(int ch, int snd, int k);
 void lab_set(int ch, int snd, int k, int d);
 void lab_text(int ch, int snd, int k, char *buf, int cap);
 float lab_frac(int ch, int snd, int k, int *bipolar);
@@ -318,6 +338,7 @@ void mix_send(void);
 void lfo_default(void);                  /* every LFO off: sine, a bar, depth 50 */
 int lfo_any(void);                       /* an LFO aims at something */
 int lfo_of_track(int ch);
+int lfo_tgt_shown(int n, int t);        /* ... and offered now (the synth's values: only with a synth on the track) */
 int lfo_tgt_ok(int n, int t);            /* LFO n may aim at t (a track's own: what one track can do) */                /* 1 an LFO plays on this track (its own or the one for all) */
 float lfo_wave(int n, float pos);        /* LFO n's wave at pos (steps since the start), -1..1 */
 float seq_pos_now(void);                 /* where the music is now, in steps; -1 stopped */
@@ -328,6 +349,13 @@ void tmix_default(void);                 /* every track as before: full level, c
 int store_song_size(void);
 int store_song_encode(uint8_t *buf, int cap);
 int store_song_decode(const uint8_t *buf, int n);
+int store_snap(void);                    /* the song encoded for the viewer page: its length (<0: none) */
+const uint8_t *store_snap_bytes(void);
+int store_slot_raw(int slot);            /* library slot 1..16 into the blob as it lies: its length, 0 empty, <0 bad */
+int store_user_raw(void);                /* the user sounds and settings into the blob: its length */
+uint8_t *store_upload(void);             /* the blob to fill from the viewer page (no autosave until _end) */
+void store_upload_end(void);
+int store_blob_max(void);
 int store_user_encode(uint8_t *buf, int cap);
 int store_user_decode(const uint8_t *buf, int n);
 

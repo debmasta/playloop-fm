@@ -83,7 +83,10 @@ extern const int8_t NAV_SLOT[16];         /* the page map: a page, the tempo, th
 const char *nav_info(int slot);           /* one line: what you do there */
 const char *page_button(int p, int *twice); /* the button that goes to p; *twice: 1 its second press, 2 a pair */
 const char *page_again(int p);            /* what pressing that button again does here, or "" */
-int ui_fx_held(void);                    /* the FX button is down */
+int ui_fx_held(void);
+int ui_keys(void);                      /* the keyboard is on (SCL again on PITCH) */
+int ui_keys_oct(void);
+int ui_keys_last(void);                 /* the last key it played, -1 */                    /* the FX button is down */
 void ui_meter_feed(int r, float level);  /* a meter peak this frame: fast up, smooth fall, peak hold */
 void ui_spring(float *x, float *v, float target, float omega, float dt);
 void ui_draw(void);
@@ -153,6 +156,7 @@ void grid_pump(void);                    /* the LEDs that changed, once a frame 
 /* what its pads do (pl_ui.c) */
 void ui_grid_step(int w);                /* a step of the current track: set / clear */
 void ui_grid_track(int ch);
+void ui_grid_pattern(int w);             /* a pattern: queued to the bar line while playing, at once when stopped */
 void ui_grid_mute(int ch);
 void ui_grid_len(int ch, int len);       /* a track's length, 1..16 (its pad held + a step) */
 void ui_grid_fx(int k, int on);          /* a punch-in, held on any page */
@@ -160,7 +164,23 @@ void ui_grid_morph(int on, float level); /* morph held at level; off: back to wh
 void ui_grid_amount(int on, float level);/* the held punch-in's amount at level; off: back to where it was */
 void ui_grid_play(void);
 void ui_grid_pad(int ch, int vel);       /* a track's sound, as its black key (REC armed: recorded); vel 1..8, 0: the track's own */
+int ui_kit_out(int i, uint8_t *raw, int cap);   /* sound i (track * 4 + slot) of the pattern on screen, as bytes */
+int ui_kit_in(int i, const uint8_t *raw, int n);  /* 1: taken */
+void ui_kit_in_done(void);               /* the kit came in whole: play it */
+/* songs from the viewer page (2.0.2), the bytes in the store's blob. kind 1: this song in place of the one in work,
+ * 2: a backup over the whole library. Both ask on the screen first (ENV: yes); ui_xfer_state: 2 asking, 1 yes, 0 no */
+int ui_xfer_ask(int kind, int len);
+int ui_xfer_state(void);
+int ui_xfer_slot(int slot, int len);     /* restore, once said yes: library slot 1..16 is this song (len 0: empty) */
+int ui_xfer_user(int len);               /* restore: the user sounds and settings */
+void ui_xfer_done(void);                 /* restore: that was all */
+int ui_pattern_held(void);               /* PATTERNS: the pattern key held, -1 none */
+void ui_notes_in(uint8_t status, uint8_t note, uint8_t vel);   /* a note from MIDI IN or a computer (SET.notes_ch) */
+extern uint8_t notes_last[3];            /* the last note in: note, velocity, track * 4 + sound + 1 (0: none yet) */
 void ui_grid_padmode(void);              /* pad controller: toggle punch-ins / finger drumming */
+void ui_grid_undo(int redo);             /* undo (0) or redo (1), as the FM-1's UNDO */
+void ui_grid_patdice(void);              /* the whole pattern and the kit rolled, as ARP held on RANDOM */
+void ui_grid_kitdice(void);              /* the whole kit rolled wide, as ENV held on SOUND */
 void ui_grid_rec(void);                  /* REC on / off, as the FM-1's REC */
 const uint8_t *ui_fx_pixels(void);       /* a punch-in's scene now, 24 x 24 (1 lit), or 0 (pl_draw.c) */
 const char *const *ui_fx_icon(int fx);   /* its 8 x 8 icon (pl_icons.h FXIC) */

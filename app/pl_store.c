@@ -47,6 +47,7 @@ static uint32_t blank;                   /* bit per sector: known to be erased *
 typedef char irec_fits[(sizeof(rec_t) + sizeof(index_t) <= IREC) ? 1 : -1];
 static uint32_t usr_seq;
 static int usr_copy = -1;
+static uint32_t usr_crc PL_POOL, usr_len PL_POOL;   /* what the newest record holds: the same again is not written */
 static uint8_t blob[BLOB_MAX] PL_POOL;
 
 static uint32_t crc32(const void *p, uint32_t n)
@@ -105,7 +106,7 @@ static int step_pack(const step_t *s, uint8_t *o)   /* 38 bits in 5 bytes, 1.1: 
     uint32_t lo = 0, hi = 0;
     lo |= (uint32_t)(pl_clampi(s->vol, 1, 8) - 1);
     lo |= (uint32_t)(pl_clampi(s->len, 1, 12) - 1) << 3;
-    lo |= (uint32_t)(pl_clampi(s->pit, -24, 24) + 24) << 7;
+    lo |= (uint32_t)(pl_clampi(s->pit, PIT_LO, PIT_HI) + 24) << 7;   /* 2.2: up to +39 (older firmware reads +24) */
     lo |= (uint32_t)(pl_clampi(s->bnd, -8, 8) + 8) << 13;
     lo |= (uint32_t)(pl_clampi(s->bln, 1, 12) - 1) << 18;
     lo |= (uint32_t)(s->snd & 3) << 22;
@@ -125,7 +126,7 @@ static void step_unpack(const uint8_t *o, step_t *s, int v2)
     s->on = 1;
     s->vol = (int8_t)((lo & 7u) + 1);
     s->len = (int8_t)pl_clampi((int)((lo >> 3) & 15u) + 1, 1, 12);
-    s->pit = (int8_t)pl_clampi((int)((lo >> 7) & 63u) - 24, -24, 24);
+    s->pit = (int8_t)pl_clampi((int)((lo >> 7) & 63u) - 24, PIT_LO, PIT_HI);
     s->bnd = (int8_t)pl_clampi((int)((lo >> 13) & 31u) - 8, -8, 8);
     s->bln = (int8_t)pl_clampi((int)((lo >> 18) & 15u) + 1, 1, 12);
     s->snd = (int8_t)((lo >> 22) & 3u);
@@ -158,6 +159,7 @@ static int factory_of(const sound_t *v)
 {
     int n, k;
     for (n = 0; n < LAB_NF; n++) {
+        if (LAB_F[n].fam == 'T') break;           /* a synth (2.2) goes in whole: older versions have no number for it */
         if (!pl_streq(LAB_F[n].name, v->name)) continue;
         for (k = 0; k < ENG_NPARAM; k++) if (LAB_F[n].p[k] != v->p[k]) break;
         if (k == ENG_NPARAM) return n;
@@ -357,7 +359,7 @@ int store_song_decode(const uint8_t *buf, int len)
     S.morph = r8(&r) / 255.0f;
     for (k = 0; k < NTRK; k++) S.tmorph[k] = 0.0f;   /* (a song without its 'T' part: none) */
     S.mix.vol = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.comp = (uint8_t)pl_clampi(r8(&r), 0, 100);
-    S.mix.drive = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.verb = (uint8_t)pl_clampi(r8(&r), 0, 100);
+    S.mix.drive = (uint8_t)pl_clampi(r8(&r), 0, 100); S.mix.verb = (uint8_t)pl_clampi(r8(&r), 0, 200);
     if (v2) S.swing = (uint8_t)pl_clampi(r8(&r), 50, 75);
     for (n = 0; n < SLOTS; n++) S.song[n] = (uint8_t)pl_clampi(r8(&r), 0, SLOTS);
     if (v2) for (n = 0; n < SLOTS; n++) S.rep[n] = (uint8_t)pl_clampi(r8(&r), 1, 8);
@@ -462,7 +464,7 @@ int store_user_encode(uint8_t *buf, int cap)
     int u, k;
     w8(&w, 'P'); w8(&w, 'L'); w8(&w, 'U'); w8(&w, '1');
     w8(&w, (uint8_t)(SET.palette | 0x80u)); w8(&w, SET.invert); w8(&w, SET.leds); w8(&w, SET.sync >= 3 ? SET.sync + 3 : SET.sync);
-    w8(&w, SET.rnd_style); w8(&w, SET.rnd_density); w8(&w, SET.lib_open); w8(&w, (uint8_t)((SET.usb_only == 1) | SET.screen_safe << 1 | (SET.usb_only == 2) << 2));
+    w8(&w, SET.rnd_style); w8(&w, SET.rnd_density); w8(&w, SET.lib_open); w8(&w, (uint8_t)((SET.usb_only == 1) | SET.screen_safe << 1 | (SET.usb_only == 2) << 2 | ((SET.notes_ch + 7) % 17) << 3));
     for (u = 0; u < NUSER; u++) if (user_used[u]) m |= 1u << u;
     w32(&w, m);
     for (u = 0; u < NUSER; u++) {
@@ -503,6 +505,7 @@ int store_user_decode(const uint8_t *buf, int len)
         int b = r8(&r);
         SET.usb_only = (uint8_t)((b & 4) ? 2 : (b & 1));
         SET.screen_safe = (uint8_t)((b >> 1) & 1);
+        SET.notes_ch = (uint8_t)(((b >> 3) + 10) % 17);   /* (bits 3..7, kept so that older saves, 0 there, get 10) */
     }
     m = r32(&r);
     for (u = 0; u < NUSER; u++) {
@@ -725,6 +728,8 @@ static struct {
     uint8_t rec[IREC];
 } BG;
 
+static int xfer_hold PL_POOL;                  /* the viewer page fills the blob: no autosave meanwhile */
+
 static void bg_cancel(void)
 {
     if (!BG.on) return;
@@ -739,6 +744,7 @@ int store_bg_start(void)
 {
     int len, need, sec, slot;
     if (BG.on) return 0;
+    if (xfer_hold) return 1;                     /* (the viewer page is filling the blob) */
     len = store_song_encode(blob, BLOB_MAX);
     if (len < 0) return -1;
     need = (len + (int)SEC - 1) / (int)SEC;
@@ -798,12 +804,35 @@ int store_bg_step(void)
 
 int store_bg_busy(void) { return BG.on; }
 
+/* the viewer page's WAV export (2.0.2): the song as a save has it, in the blob, read out in pieces. An autosave
+ * on its way already holds it there (the song of a moment ago); its length, else <0 */
+int store_snap(void) { return BG.on ? BG.len : store_song_encode(blob, BLOB_MAX); }
+const uint8_t *store_snap_bytes(void) { return blob; }
+
+/* songs to and from the viewer page (2.0.2): a library slot as it lies in flash (0: empty, <0 unreadable), the
+ * user sounds and settings, and the blob to write into (an upload: no autosave meanwhile) */
+static int read_slot(int slot);
+int store_slot_raw(int slot)
+{
+    int rc;
+    if (slot <= 0 || slot >= NSLOT) return -1;
+    if (!IDX.slot[slot].nsec) return 0;
+    bg_cancel();
+    rc = read_slot(slot);
+    return rc ? -1 : (int)IDX.slot[slot].len;
+}
+int store_user_raw(void) { bg_cancel(); return store_user_encode(blob, (int)(SEC - sizeof(rec_t))); }
+uint8_t *store_upload(void) { bg_cancel(); xfer_hold = 1; return blob; }
+void store_upload_end(void) { xfer_hold = 0; }
+int store_blob_max(void) { return BLOB_MAX; }
+
 /* while stopped and quiet: erase one sector the next background autosave can use; 1 erased one, 0 all set */
 int store_prep_step(void)
 {
     int sec, other = idx_copy == 0 ? 1 : 0;
     if (BG.on) return 0;
     if (idx_copy >= 0 && !((blank >> other) & 1u)) sec = other;   /* the next index sector (the newest is in idx_copy) */
+    else if (usr_copy >= 0 && !((blank >> (usr_copy == 2 ? 3 : 2)) & 1u)) sec = usr_copy == 2 ? 3 : 2;   /* the next settings record (2.2) */
     else {
         for (sec = POOL0; sec < PL_NSEC; sec++)
             if (!((blank >> sec) & 1u) && sector_free(&IDX, sec, -1)) break;
@@ -856,12 +885,17 @@ int plat_slot_info(int slot, int *bpm, int *pats)
 int plat_save_user(void)
 {
     int len, to = usr_copy == 2 ? 3 : 2;
+    uint32_t crc;
     bg_cancel();
     len = store_user_encode(blob, (int)(SEC - sizeof(rec_t)));
     if (len < 0) return -1;
+    crc = crc32(blob, (uint32_t)len);
+    if (usr_copy >= 0 && crc == usr_crc && (uint32_t)len == usr_len) return 0;   /* unchanged (2.2): no erase, no click */
     if (write_record(to, USR_MAGIC, usr_seq + 1u, blob, (uint32_t)len)) return -2;
     usr_seq++;
     usr_copy = to;
+    usr_crc = crc;
+    usr_len = (uint32_t)len;
     return 0;
 }
 
@@ -884,11 +918,13 @@ int store_boot(void)
     if (oka && (!okb || newer(sa, sb))) {
         uint32_t m;
         read_record(2, USR_MAGIC, &sa, blob, SEC, &m);
+        usr_crc = crc32(blob, m); usr_len = m;
         store_user_decode(blob, (int)m);
         usr_seq = sa; usr_copy = 2;
     } else if (okb) {
         uint32_t m;
         read_record(3, USR_MAGIC, &sb, blob, SEC, &m);
+        usr_crc = crc32(blob, m); usr_len = m;
         store_user_decode(blob, (int)m);
         usr_seq = sb; usr_copy = 3;
     }

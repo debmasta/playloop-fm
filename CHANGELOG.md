@@ -4,10 +4,136 @@ Newest first.
 
 ## Next
 
+- **SPACE reverb:** the Reverb knob on MIX now turns both ways from OFF in the middle: right is ROOM as before,
+  left is SPACE, a big dark hall of 3 to 25 seconds. Its delay lines run at a quarter of the rate, so they are
+  twice as long (a hall, not a room); a denser start, the lines wobbling slowly so nothing rings metallic, and
+  a low cut at 400 Hz, 12 dB an octave, so no bass and little low mid reach the hall (no mud). Turned up, the wash comes up and the dry sound steps back (6 dB at full): the notes sink into
+  it. No extra memory, and half the work of ROOM; the track sends feed both. Older firmware plays a SPACE song
+  with ROOM at full.
+- **Patterns leave the song:** picking a pattern on PATTERNS (or on the Launchpad) now ends song mode instead of
+  saying "song mode is on". Playing, the song's pattern plays to its bar end and the picked one follows ("song
+  off, next 05"); stopped, PLAY then plays the picked one. The song chain stays; on SONG its start slot twice
+  turns it on again.
+- **Clearer mix with COMP, DRIVE and reverb:** the reverb now comes after drive and compressor, as a return on
+  a desk: its tail is no longer crushed by the drive and pumped by the compressor. TAPE and REVERSE come last,
+  after it, so they still take the hall's tail along. DRIVE takes the bass in 8 dB
+  lower and puts it back after, so kick and bass keep their weight without intermodulating with everything
+  above them. COMP's make-up is now what its curve takes from a full-scale peak (plus 1 dB); before it gave up
+  to 4 dB more and pushed the mix into the output's soft clip. Its detector no longer hears below ~90 Hz, so a
+  sub does not pump the mix. Drums alone sound as before within a dB; a synth pattern with DRIVE up keeps about
+  twice the dynamics (crest factor 3 to 6 dB).
+- **Fewer dropouts with synths:** the voices' code (the oscillators, filters and envelopes of all four tracks)
+  now runs from RAM instead of through the flash cache, so the screen's code can no longer push it out in the
+  middle of a render; with four synths that was where the load peaks came from. (The Bluetooth build has no room
+  for it and runs as before.)
+- **Saving while playing:** a save now fits each of its small flash writes into the gap after a render, as the
+  background autosave does, instead of writing straight through; with heavy voices a write could make the next
+  half late (a click). The settings are only written when they changed, and their next sector is erased ahead
+  while the device rests, so a library save no longer stops the audio for an erase (about 20 ms of silence).
+- **Three synth styles in the dice:** MELODY, MINIMAL and DRONE (after AMBIENT) roll four synths in one key and
+  mode, no drums. MELODY, IDM after Aphex Twin, Orbital and Squarepusher: a dark
+  mode (dorian, aeolian, phrygian, lydian, harmonic minor) over a pedal; a sparse acid, FM or reese bass with the
+  odd octave and ratchet; a slow pad led through four chords over four bars; an arp of the mode's colours in
+  eighths and 5 to 9 steps, turning against the bar, with room between its notes; now and then a sad falling
+  line above. No glide anywhere. MINIMAL, after Steve Reich's phase pieces: a cell of marimba-like notes on S, the same cell
+  a step longer on H (they drift a step a loop and meet again), a pulse on K, a second cell in 5, 7, 9 or 11 on P.
+  DRONE: a root, a fifth and colours held for many seconds, slow attacks, glide; tracks a quarter note a
+  step in 16, 15, 13 and 11 steps, most notes only every second or fourth round (S turns between the fifth and a
+  third or sixth, H sings four colours one a round), so the whole only comes back after hours. A roll of one track keeps the key, so the new line fits.
+- **LFOs on synth values:** with a synth on the track (or any track, for the LFO for all tracks) the targets go on
+  past the punch-ins: MACHINE, COLOR, SUB, NOISE, GLIDE, RESO, F.ENV, DRIVE, each with its picture, set for each
+  note. (Older firmware reads them as MORPH.)
+- **Fix:** the synth dice picked the drum BELL instead of the synth BELL (bell lines in euclid, hip hop, glitch,
+  idm, trap, ambient played as percussion).
+- **Keyboard on the FM-1:** holding SCL on any page (or SCL again on Pitch) turns the 27 keys into a keyboard
+  for the selected track. The screen shows a piano under a KEYBOARD banner, the title reads KEYS and the SCL
+  light blinks slowly: chromatic, the C key its own note, OCT- / OCT+ an octave, KNOB 1 the track,
+  KNOB 2 the octave (±3). A step now holds notes up to +39 semitones (older firmware plays them at +24). With REC on and playing, notes land on the nearest step with their pitch: synth lines played
+  in. FX held still fires the punch-ins; SCL again or another page gives the steps back.
+- **New Launchpad layout:** the 16 patterns sit bottom right as a 4 x 4 (orange, playing bright, the next one
+  blinking white, used ones dim), always there beside the yellow punch-ins; the Session switch is gone. The four
+  drum pads moved up beside the track pads (K S over H P). The amount slider in column 8 only takes over while a
+  punch-in is held.
+- **Pattern dice on the Launchpad:** Keys (orange, next to the red Drums) rolls the whole pattern with a new kit,
+  as holding ARP on RANDOM (one undo step). On a monome 128: the third pad of the right half.
+- **Undo and redo on the Launchpad:** the left and right arrows (blue, flashing white when pressed), the same
+  steps as the FM-1's UNDO. On a monome 128: the fifth and sixth pads of the right half.
+- **Kit dice on the Launchpad:** the red Drums button rolls the whole kit of the pattern wide, as holding ENV
+  on SOUND (the notes stay; UNDO brings the old kit back). It flashes white when it rolls. On a monome 128: the
+  fourth pad of the right half.
+- **Bus COMP and DRIVE with synths:** the compressor now listens to the drums' share of the mix, so a held
+  bass or pad no longer pins it down (it pumped about a third less) and its make-up no longer pushes the synths
+  into the output clip (it was hard-clipping up to 13 % of the time with COMP and DRIVE up). Drums alone
+  compress exactly as before. DRIVE folds far fewer overtones back (antiderivative anti-aliasing, the top end
+  kept within half a dB to 12 kHz): less digital grit on bright synths, the same warmth on drums.
+- **Morph on synths:** a synth whose morph target is a drum now morphs to its own open take (filter opened,
+  more colour, drive and filter envelope) instead of jumping at half way. A sound turned into a synth (PRESETS
+  or VOICE) points its morph at another synth of the track when there is one.
+- **Synths in the dice:** a roll of everything (hold ARP on RANDOM) now and then puts a synth on P, written for
+  the style: house off-beat basses, stabs and acid lines; kick-locked basses for hip hop, dub, garage and footwork;
+  reese in dnb; e.piano and brass stabs, bell melodies, arps in odd lengths for idm and glitch, pads for ambient
+  and trap. One key per pattern, real scales (minor, dorian, phrygian, harmonic minor, pentatonic), lines written
+  against the kick just rolled, gates that fit the tempo, accents on the filter, basses mixed under the kick.
+  Slot 2 is a brighter take of the synth (MORPH opens it); slots 3 and 4 stay percussion. Most rolls still give
+  plain drums. A roll of P alone writes a new line in the same key.
+- **Synth voices:** any sound slot can be a synth that plays notes. Four machines, each with its own COLOR:
+  DUAL (two saws, detuned up to 30 cents, then a sync voice sweeping in), PULSE (two pulses breathing on their
+  own PWM), TONE (phase-modulated sines: electric piano, brass, bells) and BITS (a chip from a 4-bit triangle to
+  crumbled pulses). They drift a little like analogue oscillators and run warm into a low/band/high pass filter
+  with resonance and its own envelope, which also moves the machine's timbre. A sub, noise, glide, drive, eq.
+  12 presets after the percussion (T01 rubber, acid, sync, reese, brass, bell, fm bass, e.piano, pad, stab,
+  chip, grit), or VOICE on the Synth page turned up to SYNTH. The steps' Note and Octave play the melody; on a
+  synth, Bend and Rate become the filter accent per step. Tone, morph, LFOs, FM, PITCH and the dice work on it
+  (the dice and humanize keep the notes). No new page, the same knobs.
+  Songs with synth sounds need 2.2.
+
+## 2.1.1
+
+- **ROLL and REPEAT punch-ins fixed:** they roll what sounds where they start (the tracks with a note
+  there; on an empty step, the last moment that sounded). Since 2.0 every track went back to its own last note,
+  so the kick rolled under almost every roll. A track's own LFO on ROLL or REPEAT works as before.
+
+## 2.1.0
+
+- **A kit to every pattern** (as on the Perkons): on PATTERNS, hold a pattern and press ENV; ENV again gives its
+  kit to all 16 patterns. The notes stay. Any other key keeps the kits (no undo for this one, hence the question).
+- **WAV on the mirror page:** WAV in the bar renders the song in the browser with PlayLoop's own engine (no
+  cable, faster than real time). PATTERNS: each pattern in use as its own seamless loop (tails of the loop
+  before at its start; several as a zip). SONG: the chain once through, then 5 s to ring out. 24-bit, 44.1 kHz.
+- **Songs on the mirror page:** LIBRARY > SAVE SONG saves the song in work as a .plsong file, LOAD SONG sends one back (the
+  FM-1 asks first: ENV loads it). BACKUP > BACKUP ALL: all 16 library songs and the user sounds as one zip; RESTORE puts a
+  backup back (asks once on the FM-1, then the whole library is the backup's).
+- **Mirror bar:** FULLSCREEN, LIBRARY (kits and songs), WAV and BACKUP; the last three open their choices in the bar. PIXEL and RESET are gone (the picture is always
+  sharp; the page finds the FM-1 again by itself when it is plugged back in).
+- **Kits on the mirror page:** SAVE KIT saves the kit of the pattern on screen as a file, LOAD KIT puts one into
+  it (notes kept; UNDO brings the old kit back). Kit files can be shared.
+- **Kit dice:** on SOUND, hold ENV: the whole kit of the pattern is rolled, wide: each of the 16 sounds takes
+  its own recipe (a preset pushed hard, two crossed, or all new, a little past the usual), perc, hats and snares
+  now and then cross with another family, and tune, decay, tone and morph target roll over most of their range.
+  Kicks stay kicks. The notes stay; UNDO brings the old kit back. A tap on ENV still rolls one sound
+  (now on release).
+- **LFO on MORPH:** where the wave is at its low end, the morph is now 0. It jumped to the MORPH knob's value
+  there (the knob up: a square on MORPH seemed to stay on).
+- **Intro:** the new logo: a small raised FM after PLAYLOOP, the two lines under it spaced to its width. The
+  grid no longer flashes on the downbeat. The version number stands small at the bottom, so you see which one runs. The finished logo now stands for a second before the
+  steps come (any key still skips).
+- **Sound browser (PRESETS):** the name keeps one size while you turn (it jumped from size to size to fit one
+  line); above it the place in the list (K10), under it the family's 12 sounds with this one filled.
+- **LFO knobs:** the target is now on KNOB 1 (it decides the most), then shape, rate, depth.
+- **Header:** the page pips no longer run into the LFO and evolve marks.
+
+## 2.0.1
+
+- **Notes in:** a drum pad (Roland SPD, a drum module) on the MIDI IN jack, or a computer over USB, plays K S H P
+  with velocity, and with REC on records the hits. Channel in SETUP: hold K and turn KNOB 4 (OFF, 1-16; default 10).
+  General MIDI drum notes go to their track and sound (36 kick, 38 snare, 42 hat, toms on P ...), any other note
+  to note mod 16. A Launchpad or grid on the USB port works as before.
 - **No more clicks when turning:** a track's pan and level on the MIX page now glide (about 6 ms) instead of
   jumping. The echo time changes without a pop: a new time fades in, and the small moves of a followed clock
   go a sample at a time. The filter no longer clicks when a sweep or an LFO passes the middle, and an LFO on
   FUZZ glides too.
+- **Echo, long times:** above 3/16 (at 120 BPM; the line has no room for the right-hand repeat) the echo
+  repeats on both sides. That was about 5 dB louder than the ping-pong below it; now about the same.
 - **Clock follow:** an outside clock whose first ticks came with the same time stamp no longer leaves the tempo
   stuck (PR #3 by zentreq, for Bluetooth; now for MIDI IN too).
 

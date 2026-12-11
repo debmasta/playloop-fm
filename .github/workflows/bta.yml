@@ -3,12 +3,12 @@
 name: Build BTA
 on:
   push:
-    branches: [main]
+    branches: [main, 'try*']
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: bta
+  group: bta-${{ github.ref_name }}
   cancel-in-progress: true
 jobs:
   build:
@@ -40,5 +40,6 @@ jobs:
           [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
           [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }
           [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }   # (a crash's PC: what it was)
-          gh release delete bta-dev -y --cleanup-tag 2>/dev/null || true
-          gh release create bta-dev $files --prerelease --title "PlayLoop FM BT (dev)" --notes "Bluetooth audio out: ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
+          tag=bta-dev; [ "$GITHUB_REF_NAME" = main ] || tag=bta-$GITHUB_REF_NAME   # (a try branch: its own release)
+          gh release delete $tag -y --cleanup-tag 2>/dev/null || true
+          gh release create $tag $files --prerelease --title "PlayLoop FM BT ($tag)" --notes "Bluetooth audio out: ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
