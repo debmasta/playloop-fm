@@ -31,6 +31,7 @@ jobs:
         run: |
           export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
           set -o pipefail; python3 tools/build.py --bta 2>&1 | tee build.log
+          python3 tools/build.py --bta --tel > build-tel.log 2>&1 || { tail -20 build-tel.log; exit 1; }   # (the phone's)
       - name: Published as the release "bta-dev"
         if: always()
         env:
@@ -38,6 +39,7 @@ jobs:
         run: |
           touch build.log; files="build.log"
           [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
+          [ -f build/playloop-bta-tel.fwsc ] && files="build/playloop-bta-tel.fwsc $files"
           [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }
           [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }   # (a crash's PC: what it was)
           tag=bta-dev; [ "$GITHUB_REF_NAME" = main ] || tag=bta-$GITHUB_REF_NAME   # (a try branch: its own release)
