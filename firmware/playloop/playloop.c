@@ -24,7 +24,11 @@
                                       * firmware (iOS shows no audio device with MIDI as interface 1; macOS 13-15
                                       * neither, Felucca #67). bcdDevice 3.90: a host learns the new layout afresh */
 #define FELUCCA_USB_PRODUCT "PLAYLOOP FM"
+#if PLAYLOOP_BTA
+#define FELUCCA_UAC_STEMS 0          /* (PlayLoop FM BT: the stems are built for 44.1 alone; 48 kHz for the phones here) */
+#else
 #define FELUCCA_UAC_STEMS 1          /* SETUP > USB STEMS: 6 channels to the computer (K S H P, master L R) */
+#endif
 #define FELUCCA_UAC_RING_ATTR __attribute__((section(".pool"), aligned(4)))   /* (6 KB: in the pool) */
 #if PLAYLOOP_BTA
 #define FELUCCA_UAC_DEEP 2           /* (the Bluetooth build's renders run longer: a half more in hand, +2.9 ms, no hold-crackle) */

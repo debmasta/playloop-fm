@@ -34,7 +34,9 @@ static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
 static float aL[HALF_FRAMES], aR[HALF_FRAMES];
 #if FELUCCA_UAC
 static int32_t uac_tmp[HALF_WORDS];
-static uint32_t stem_w[HALF_FRAMES * 3u] PL_POOL;   /* the stems packed for the ring: 6 x 16 bit a frame */
+#if FELUCCA_UAC_STEMS
+static uint32_t stem_w[HALF_FRAMES * 3u] PL_POOL;
+#endif   /* the stems packed for the ring: 6 x 16 bit a frame */
 #endif
 /* SETUP > USB OUT: USB ONLY silences the DAC (speaker and headphones: one output, no speaker switch is known)
  * while a computer records over USB audio. The gain ramps over one half (2.9 ms), Q7. */
@@ -48,7 +50,9 @@ void plat_set_usb_only(int mode)
     host_want = (uint8_t)(mode == 3);
     usb_only = (uint8_t)(mode == 1);
     eng_set_stems(mode == 2);
+#if FELUCCA_UAC_STEMS
     usb_stems_switch(mode == 2, fm1_ms);
+#endif
 }
 
 /* headphone jack: PB5 bounces ~150 ms per plug; the state counts once it has held for 100 ms */
@@ -100,6 +104,7 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
         bta_mute = (uint8_t)gb_feed(o, HALF_FRAMES);   /* (the headphones: before USB ONLY's gain; the DAC muted below) */
 #endif
 #if FELUCCA_UAC
+#if FELUCCA_UAC_STEMS
         if (uac.feed && usb_stems) {         /* the stems: K S H P mono (-6 dB, before the bus), the master L R */
             const float *sk = eng_stem(0), *ss = eng_stem(1), *sh = eng_stem(2), *sp = eng_stem(3);
             const float sc = OUT_SCALE / 256.0f;
@@ -114,7 +119,9 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
                 stem_w[3u * i + 2u] = (uint32_t)(uint16_t)uac_in16(ml) | (uint32_t)(uint16_t)uac_in16(mr) << 16;
             }
             uac_tap_words(stem_w, HALF_FRAMES);
-        } else if (uac.feed) {               /* the USB audio input wants full-scale 24 bit */
+        } else
+#endif
+        if (uac.feed) {               /* the USB audio input wants full-scale 24 bit */
             for (i = 0; i < HALF_WORDS; i++) {
                 int32_t v = o[i] * 2;
                 uac_tmp[i] = v > 8388607 ? 8388607 : v < -8388607 ? -8388607 : v;
