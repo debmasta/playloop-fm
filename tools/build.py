@@ -401,8 +401,9 @@ def check(img, syms, dis, rt):
         (notes if MEASURE else errors).append(f"RAM headroom {ram_len - bss} B < {ram_min} B")
     if pool_len - pool < pool_min:
         (notes if MEASURE else errors).append(f"pool headroom {pool_len - pool} B < {pool_min} B")
-    if region["RAM"][0] + ram_len > region["POOL"][0] or region["POOL"][0] + pool_len > 0x01C74000:
-        (notes if MEASURE else errors).append("RAM and POOL overlap or reach the stacks (0x01C74000)")
+    stacks = 0x01C77000 if BTA else 0x01C74000     # (--bta: app_bta.ld gives the pool 12 KB of the main stack)
+    if region["RAM"][0] + ram_len > region["POOL"][0] or region["POOL"][0] + pool_len > stacks:
+        (notes if MEASURE else errors).append(f"RAM and POOL overlap or reach the stacks (0x{stacks:08X})")
     if MEASURE:
         notes.append(f"measure: RAM + pool need {bss + pool} B of {0x01C74000 - region['RAM'][0]}")
     return errors, notes
