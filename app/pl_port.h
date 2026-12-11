@@ -13,11 +13,7 @@
 #endif
 /* PlayLoop FM BT: buffers only the audio touches may go to the SRAM the Bluetooth build leaves free (app_bta.ld's
  * .bt_bss, zeroed at boot); elsewhere: the pool */
-#if defined(PL_FM1) && PLAYLOOP_BTA
-#define PL_XRAM __attribute__((section(".bt_bss"), aligned(4)))
-#else
-#define PL_XRAM PL_POOL
-#endif
+#define PL_XRAM PL_POOL                  /* (2.2: RAMTEXT is the voices', the pool has room again) */
 
 /* the audio's hottest code (the voices, 2.2): on the FM-1 it runs from RAM, not through the flash cache, so the UI's
  * code cannot push it out and a render never waits for the flash (firmware/app.ld puts .ram_dsp behind the flash
