@@ -1518,8 +1518,8 @@ static uint32_t uac_packet(uint32_t *d)
             err = rs.avg - (int32_t)((lo + hi) << 7);   /* Q8, from the band's middle */
             if (!rs.seeded) { rs.seeded = 1; rs.integ = 3844 << 8; }      /* (a start: the I2S's own 44,117.6 against 44,100, x 147 x 65536) */
             rs.integ += err / 10;
-            if (rs.integ > (16384 << 8)) rs.integ = 16384 << 8;
-            if (rs.integ < -(16384 << 8)) rs.integ = -(16384 << 8);
+            if (rs.integ > (16000 << 8)) rs.integ = 16384 << 8;
+            if (rs.integ < -(16000 << 8)) rs.integ = -(16000 << 8);
             t = (rs.integ >> 8) + ((err * 100) >> 8);
             rs.trim = t > 16384 ? 16384 : t < -16384 ? -16384 : t;
         } else {
