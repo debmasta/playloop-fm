@@ -123,10 +123,16 @@ static struct {
 #ifndef FELUCCA_UAC_DEEP
 #define FELUCCA_UAC_DEEP 0
 #endif
+#ifndef FELUCCA_UAC_STEADY48
+#define FELUCCA_UAC_STEADY48 0   /* 48 kHz: 48 frames every packet, the resampler follows (phones) */
+#endif
 #ifndef FELUCCA_UAC_RING_ATTR
 #define FELUCCA_UAC_RING_ATTR
 #endif
-#if FELUCCA_UAC_DEEP
+#if FELUCCA_UAC_DEEP == 2       /* (PlayLoop FM BT: the half more in hand, in the 512-frame ring: it fits with 128-frame halves) */
+#define UA_N 512u
+#define UA_DEEP HALF_FRAMES
+#elif FELUCCA_UAC_DEEP
 #define UA_N 1024u               /* ring, frames (16-bit L | R << 16); a power of two */
 #define UA_DEEP HALF_FRAMES
 #else
@@ -225,6 +231,12 @@ static struct {
     int16_t l[2u * RS_H], r[2u * RS_H];   /* r right after l (the FIR loop reads both from one pointer) */
     uint32_t w;                  /* input frames written */
     uint32_t ph;                 /* the next output's phase, 0..159 (its newest input frame: the next written) */
+#if FELUCCA_UAC_STEADY48
+    volatile int32_t trim;       /* the phase step's trim, 1/65536 of a phase (the packet's servo sets it) */
+    int32_t tacc;                /* its remainder */
+    int32_t avg, integ;          /* the servo: the fill (Q8, smoothed), its integral (Q4) */
+    uint8_t seeded;
+#endif
 #if FELUCCA_UAC_TONE
     uint32_t tone;
 #endif
@@ -1418,6 +1430,11 @@ static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
 #endif
             ua_ring[(w + k++) & (UA_N - 1u)] = (uint32_t)(uint16_t)yl | (uint32_t)(uint16_t)yr << 16;
             ph += UAC_FIR_M;
+#if FELUCCA_UAC_STEADY48
+            rs.tacc += rs.trim;                         /* a phase more or less now and then: the rate follows the host's */
+            if (rs.tacc >= 0x10000) { rs.tacc -= 0x10000; ph++; }
+            else if (rs.tacc < 0) { rs.tacc += 0x10000; ph--; }
+#endif
         } while (ph < UAC_FIR_L);
         ph -= UAC_FIR_L;
     }
@@ -1492,6 +1509,25 @@ static uint32_t uac_packet(uint32_t *d)
         n = 48u;
         lo = UA_LO48;
         hi = UA_HI48;
+#if FELUCCA_UAC_STEADY48
+        /* always 48 (a phone takes 48000 a second as it comes and drops what is more): the resampler's
+         * rate follows the fill instead (PI on its smoothed value); one frame more or less only far out */
+        if (uac.go && uac.ring48) {
+            int32_t err, t;
+            rs.avg += (((int32_t)uac.fill_min << 8) - rs.avg) >> 8;
+            err = rs.avg - (int32_t)((lo + hi) << 7);   /* Q8, from the band's middle */
+            if (!rs.seeded) { rs.seeded = 1; rs.integ = 3844 << 4; }   /* (a start: the I2S's own 44,117.6 against 44,100, x 147 x 65536) */
+            rs.integ += err / 160;                      /* (Q4: x 0.1) */
+            if (rs.integ > 16000 * 16) rs.integ = 16000 * 16;
+            if (rs.integ < -16000 * 16) rs.integ = -16000 * 16;
+            t = (rs.integ >> 4) + ((err * 100) >> 8);
+            rs.trim = t > 16384 ? 16384 : t < -16384 ? -16384 : t;
+        } else {
+            rs.avg = (int32_t)((lo + hi) << 7);
+        }
+        lo -= 32u;                                      /* (the ring: the band's top + 32, a render and a packet: 500 of 512) */
+        hi += 32u;
+#endif
     } else
 #endif
     {

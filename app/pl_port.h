@@ -13,10 +13,19 @@
 #endif
 /* PlayLoop FM BT: buffers only the audio touches may go to the SRAM the Bluetooth build leaves free (app_bta.ld's
  * .bt_bss, zeroed at boot); elsewhere: the pool */
-#if defined(PL_FM1) && PLAYLOOP_BTA
-#define PL_XRAM __attribute__((section(".bt_bss"), aligned(4)))
+#define PL_XRAM PL_POOL                  /* (2.2: RAMTEXT is the voices', the pool has room again) */
+
+/* the audio's hottest code (the voices, 2.2): on the FM-1 it runs from RAM, not through the flash cache, so the UI's
+ * code cannot push it out and a render never waits for the flash (firmware/app.ld puts .ram_dsp behind the flash
+ * driver). RAM and flash code are further apart than a direct call reaches: XIP code calls it through PL_FAR, and it
+ * calls nothing outside RAM (tools/build.py checks). The Bluetooth build has no room left there: flash, as before. */
+#if defined(PL_FM1) && !PLAYLOOP_BLE
+#define PL_HOT __attribute__((section(".ram_dsp"), noinline, used))
+static inline void *pl_far(void *p) { void *volatile q = p; return q; }
+#define PL_FAR(fn) ((__typeof__(&fn))pl_far((void *)&fn))
 #else
-#define PL_XRAM PL_POOL
+#define PL_HOT
+#define PL_FAR(fn) (fn)
 #endif
 
 /* no C library on the device: the few routines the app needs */

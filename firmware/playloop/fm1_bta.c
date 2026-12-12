@@ -19,13 +19,17 @@
 /* the memory: PlayLoop's RAM and pool are full, so the stack's buffers go where app_bta.ld leaves SRAM unused (as the
  * BLE build's app_ble.ld does): .bt_bss behind the RAM code (RAMTEXT), .bt_heap behind .noinit; both zeroed at boot.
  * The radio engine's own memory (its table, the LE window) stays in the pool */
-#define IN_POOL __attribute__((section(".bt_bss")))
+/* (2.2: its voices' code fills RAMTEXT, and app_bta.ld gives the pool 12 KB of the main stack: the stack's state in the
+ * pool, its audio queue behind the RAM code, its reception ring behind .noinit) */
+#define IN_POOL __attribute__((section(".pool")))
 #define BTI_DMA_ATTR __attribute__((section(".pool")))
-#define BTA_ATTR __attribute__((section(".bt_bss")))
+#define BTA_ATTR __attribute__((section(".pool")))
+#define BP_MQ_ATTR __attribute__((section(".bt_bss")))
+#define BP_MQ 36u                                       /* (~315 ms of the stream queued) */
+#define BTI_RING_ATTR __attribute__((section(".bt_heap")))
 #define BT_HEAP __attribute__((section(".bt_heap")))
 #define BTI_RING 12u
 #define BA_ATTR IN_POOL
-#define BP_MQ_ATTR IN_POOL
 #define SY_TPS_Q8 (24000000u * 256u / 44100u)   /* TIMER4 ticks a sample, Q8 (bt_acl.c's latency figure) */
 #define BTA_REV "BTA1"
 

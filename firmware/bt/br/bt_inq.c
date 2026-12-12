@@ -108,7 +108,10 @@ static struct bti_rx *bti_ringp;
 #define BTI_RX_AT(i) (&bti_ringp[(i) % BTI_RING])
 #define BTI_RING_HAVE (bti_ringp != 0)
 #else
-static struct bti_rx bti_ring[BTI_RING] IN_POOL;
+#ifndef BTI_RING_ATTR
+#define BTI_RING_ATTR IN_POOL
+#endif
+static struct bti_rx bti_ring[BTI_RING] BTI_RING_ATTR;
 #define BTI_RX_AT(i) (&bti_ring[(i) % BTI_RING])
 #define BTI_RING_HAVE 1
 #endif

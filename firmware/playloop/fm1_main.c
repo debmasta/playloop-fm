@@ -34,7 +34,9 @@ static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
 static float aL[HALF_FRAMES], aR[HALF_FRAMES];
 #if FELUCCA_UAC
 static int32_t uac_tmp[HALF_WORDS];
-static uint32_t stem_w[HALF_FRAMES * 3u] PL_POOL;   /* the stems packed for the ring: 6 x 16 bit a frame */
+#if FELUCCA_UAC_STEMS
+static uint32_t stem_w[HALF_FRAMES * 3u] PL_POOL;
+#endif   /* the stems packed for the ring: 6 x 16 bit a frame */
 #endif
 /* SETUP > USB OUT: USB ONLY silences the DAC (speaker and headphones: one output, no speaker switch is known)
  * while a computer records over USB audio. The gain ramps over one half (2.9 ms), Q7. */
@@ -48,7 +50,9 @@ void plat_set_usb_only(int mode)
     host_want = (uint8_t)(mode == 3);
     usb_only = (uint8_t)(mode == 1);
     eng_set_stems(mode == 2);
+#if FELUCCA_UAC_STEMS
     usb_stems_switch(mode == 2, fm1_ms);
+#endif
 }
 
 /* headphone jack: PB5 bounces ~150 ms per plug; the state counts once it has held for 100 ms */
@@ -100,6 +104,7 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
         bta_mute = (uint8_t)gb_feed(o, HALF_FRAMES);   /* (the headphones: before USB ONLY's gain; the DAC muted below) */
 #endif
 #if FELUCCA_UAC
+#if FELUCCA_UAC_STEMS
         if (uac.feed && usb_stems) {         /* the stems: K S H P mono (-6 dB, before the bus), the master L R */
             const float *sk = eng_stem(0), *ss = eng_stem(1), *sh = eng_stem(2), *sp = eng_stem(3);
             const float sc = OUT_SCALE / 256.0f;
@@ -114,7 +119,9 @@ void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.
                 stem_w[3u * i + 2u] = (uint32_t)(uint16_t)uac_in16(ml) | (uint32_t)(uint16_t)uac_in16(mr) << 16;
             }
             uac_tap_words(stem_w, HALF_FRAMES);
-        } else if (uac.feed) {               /* the USB audio input wants full-scale 24 bit */
+        } else
+#endif
+        if (uac.feed) {               /* the USB audio input wants full-scale 24 bit */
             for (i = 0; i < HALF_WORDS; i++) {
                 int32_t v = o[i] * 2;
                 uac_tmp[i] = v > 8388607 ? 8388607 : v < -8388607 ? -8388607 : v;
@@ -385,6 +392,8 @@ static int mir_put(const uint8_t *b, uint32_t n)   /* a whole frame into the rin
 
 static mir_fingers_t fingers;                  /* the viewer's fingers on the screen (fm1_mirror.h), and when it said so */
 static uint32_t touch_at;
+static int snap_len PL_POOL;
+static uint8_t xfer_wait PL_POOL;                  /* a question about a song from the viewer is up: its kind */                       /* the song for a WAV: its length (fm1_mirror.h) */
 static int32_t touch_up;                       /* their way up since the last frame, in pixels */
 static void mir_rx(uint32_t m)               /* a viewer's request (else the frame stays for ota_service) */
 {
@@ -392,6 +401,83 @@ static void mir_rx(uint32_t m)               /* a viewer's request (else the fra
     uint32_t n, i;
     int r;
     if (!ota_frame_get(&p, &n)) return;
+    {   /* kits to and from the viewer page */
+        uint32_t ki = 0, dn = 0;
+        const uint8_t *d = 0;
+        int k = mir_kit_parse(p, n, &ki, &d, &dn);
+        if (k != MIR_KIT_NONE) {
+            static uint8_t raw[MIR_KIT_RAW] PL_POOL;   /* (RAM is tight: in the pool) */
+            uint32_t rn;
+            if (k == MIR_KIT_GET) {
+                rn = (uint32_t)ui_kit_out((int)ki, raw, (int)sizeof raw);
+                ota_frame_done();
+                (void)mir_put(mir_msg, mir_kit_sound(mir_msg, ki, (uint32_t)Q.cur_slot + 1u, raw, rn));
+            } else if (k == MIR_KIT_PUT) {
+                int ok;
+                rn = mir_unpack7(raw, d, dn, sizeof raw);
+                ok = ui_kit_in((int)ki, raw, (int)rn);
+                ota_frame_done();
+                (void)mir_put(mir_msg, mir_kit_reply(mir_msg, 4u, ki, (uint32_t)ok));
+            } else if (k == MIR_SONG_SNAP) {      /* the song for a WAV: encoded, its length and sum */
+                int len = store_snap(), j, mu = 0;
+                snap_len = len < 0 ? 0 : len;
+                uint32_t sum = 0;
+                const uint8_t *b = store_snap_bytes();
+                ota_frame_done();
+                if (len < 0) len = 0;
+                for (j = 0; j < len; j++) sum += b[j];
+                for (j = 0; j < NTRK; j++) if (CH[j].mute) mu |= 1 << j;
+                if (Q.solo >= 0 && Q.solo < NTRK) mu |= (Q.solo + 1) << 4;
+                (void)mir_put(mir_msg, mir_song_head(mir_msg, (uint32_t)len, sum & 0x1FFFFFu, (uint32_t)Q.cur_slot, (uint32_t)mu));
+            } else if (k == MIR_LIB_READ || k == MIR_USER_READ) {   /* a library slot, the user sounds: to read */
+                int len = k == MIR_LIB_READ ? store_slot_raw((int)ki) : store_user_raw(), j;
+                uint32_t sum = 0;
+                const uint8_t *b = store_snap_bytes();
+                ota_frame_done();
+                if (len < 0) len = 0;
+                snap_len = len;
+                for (j = 0; j < len; j++) sum += b[j];
+                (void)mir_put(mir_msg, mir_song_head(mir_msg, (uint32_t)len, sum & 0x1FFFFFu, ki, 0u));
+            } else if (k == MIR_UP) {             /* a piece of a song coming in */
+                uint8_t *b = store_upload();
+                uint32_t room = (uint32_t)store_blob_max(), got;
+                int ok = ki < room;
+                if (ok) { got = mir_unpack7(b + ki, d, dn, room - ki); ok = got > 0u; }
+                ota_frame_done();
+                (void)mir_put(mir_msg, mir_xfer_reply(mir_msg, 0x0Du, ki, (uint32_t)ok));
+            } else if (k == MIR_COMMIT) {         /* it came in whole: what it is */
+                uint32_t kind = ki & 15u, slot = ki >> 4, len = d[0] | (uint32_t)d[1] << 7 | (uint32_t)d[2] << 14;
+                uint32_t want = d[3] | (uint32_t)d[4] << 7 | (uint32_t)d[5] << 14, sum = 0, j;
+                const uint8_t *b = store_snap_bytes();
+                int st = 0;
+                ota_frame_done();
+                if (len > (uint32_t)store_blob_max()) len = 0;
+                for (j = 0; j < len; j++) sum += b[j];
+                if ((sum & 0x1FFFFFu) != want) { store_upload_end(); st = 0; }   /* (spoilt on the way) */
+                else if (xfer_wait == kind && kind <= 2u) st = 2;
+                else if (kind == 1u || kind == 2u) {
+                    st = ui_xfer_ask((int)kind, (int)len) ? 2 : 0;
+                    if (st) xfer_wait = (uint8_t)kind;
+                }
+                else if (kind == 3u) st = ui_xfer_slot((int)slot, (int)len);
+                else if (kind == 4u) st = ui_xfer_user((int)len);
+                else { ui_xfer_done(); st = 1; }
+                if (!st && kind <= 2u) store_upload_end();
+                (void)mir_put(mir_msg, mir_xfer_reply(mir_msg, 0x0Fu, kind, (uint32_t)st));
+            } else if (k == MIR_SONG_READ) {      /* a piece of it */
+                int len = snap_len;
+                uint32_t bn = ki < (uint32_t)len ? (uint32_t)len - ki : 0u;
+                ota_frame_done();
+                if (bn > MIR_SONG_CHUNK) bn = MIR_SONG_CHUNK;
+                (void)mir_put(mir_msg, mir_song_chunk(mir_msg, ki, store_snap_bytes() + ki, bn));
+            } else {
+                ota_frame_done();
+                ui_kit_in_done();
+                (void)mir_put(mir_msg, mir_kit_reply(mir_msg, 6u, (uint32_t)Q.cur_slot + 1u, 0u));
+            }
+            return;
+        }
+    }
     r = mir_parse(p, n);
     if (r == MIR_NONE) return;
     if (r == MIR_TOUCH) {                        /* the viewer's fingers: input_read presses the keys under them */
@@ -469,6 +555,8 @@ static void mir_fast_pump(void)
 static void mir_pump(uint32_t m)             /* a few changed rows per pass */
 {
     uint32_t k;
+    if (xfer_wait && ui_xfer_state() != 2 &&     /* the question on the screen was answered: tell the viewer */
+        mir_put(mir_msg, mir_xfer_reply(mir_msg, 0x0Fu, xfer_wait, (uint32_t)ui_xfer_state()))) xfer_wait = 0;
     if (!mir_on) return;
     if (!usb.config || m - mir_seen > MIR_HOLD_MS) {
         mir_on = 0;
@@ -636,11 +724,34 @@ static void chunk_learn(uint32_t took)
     else chunk_us -= (chunk_us - took - 100u) / 16u;
 }
 
+/* a save while the audio runs (2.2): each 32-byte write waits for the gap after a render and goes in only when it
+ * is sure to end before the next audio interrupt, as the background autosave does (plat_flash_prog_rt). Before, the
+ * writes went out back to back; one that landed just before an interrupt delayed that render, and with heavy voices
+ * (four synths, long reverb) the half came late: a click. Should the audio not run, or no gap come within a few
+ * halves (a render as long as the half), it writes anyway. Returns with the interrupts off (f), ready to write. */
+static uint32_t prog_gap(int *audio_seen)
+{
+    const uint32_t half_us = HALF_FRAMES * 1000000u / 44118u, margin = 300u;
+    uint32_t f, h, t0, el, tries;
+    for (tries = 0; *audio_seen && chunk_us + margin < half_us && tries < 8u; tries++) {
+        h = audio_halves;
+        t0 = fm1_ticks();
+        f = irq_save();
+        el = (fm1_ticks() - audio_t0) / FM1_TICKS_PER_US;   /* still in this half's gap, with room? write now */
+        if (el + chunk_us + margin <= half_us) return f;
+        irq_restore(f);
+        while (audio_halves == h)            /* the end of the next render */
+            if (fm1_ticks() - t0 > 4000u * FM1_TICKS_PER_US) { *audio_seen = 0; break; }   /* no audio: no wait */
+    }
+    return irq_save();
+}
+
 int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
 {
     static uint8_t bounce[256] __attribute__((aligned(4)));   /* the source must be in RAM */
     const uint8_t *p = (const uint8_t *)src;
     uint32_t a;
+    int audio_seen = 1;
     if (!flash_ok || s < 0 || s >= NSEC || off + n > 4096u) return -1;
     a = sector_off(s) + off;
     if (!FL_XDATA_OK(a, n)) return -8;
@@ -649,7 +760,8 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
         int rc;
         if (k > n) k = n;
         for (i = 0; i < k; i++) bounce[i] = p[i];
-        f = irq_save();
+        f = prog_gap(&audio_seen);
+        fm1__led_lines(0);                   /* (no LED column stays lit meanwhile) */
         t0 = fm1_ticks();
         rc = FL_FAR(fl_prog_ram)(a, bounce, k, &took);
         took = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
@@ -860,6 +972,11 @@ static void host_service(uint32_t m)
         mi_r++;
         if ((p & 15u) == 0xFu) {             /* clock / start / continue / stop: Sync MIDI IN (its time, in samples) */
             seq_clock_in((uint8_t)(p >> 8), eng_now() - (uint32_t)((float)(fm1_ms - at) * (FS_HZ / 1000.0f)));
+            continue;
+        }
+        if (((p & 15u) == 8u || (p & 15u) == 9u) && (src == 2u || (src == 1u && !host_on))) {
+            /* a note from the MIDI IN jack, or from a computer (device mode; a hosted grid keeps its own) */
+            ui_notes_in((uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24));
             continue;
         }
         if (host_on && src == 1u) grid_event((uint8_t)(p >> 8), (uint8_t)(p >> 16), (uint8_t)(p >> 24));

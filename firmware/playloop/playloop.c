@@ -3,7 +3,7 @@
  * (felucca-bsp, MPL-2.0); the app (the app directory's .c files) is compiled as units of its own and linked with this.
  * Build options as Felucca's felucca.c. */
 #ifndef PL_VERSION
-#define PL_VERSION "2.0.0"
+#define PL_VERSION "2.5.0"
 #endif
 #ifndef FELUCCA_ID
 #define FELUCCA_ID "FM-1_970"   /* the package identity the installer sees (== the .fwsc marker): MODEL_NUMBER */
@@ -14,13 +14,26 @@
 #ifndef FELUCCA_UAC
 #define FELUCCA_UAC 1                /* USB audio in on the computer: record PlayLoop over the cable (44.1 kHz) */
 #endif
+#if PLAYLOOP_TEL
+#define FELUCCA_UAC_STEADY48 1       /* (phones: 48 frames every packet, the resampler follows the fill: Android drops the rest) */
+#define FELUCCA_UAC_48K 1            /* (PlayLoop FM BT: 48 kHz offered too, uac_fir.h: Android asks for it, and resampling
+                                      * there crackles on some phones; 44.1 stays the rate until a host asks) */
+#else
 #define FELUCCA_UAC_48K 0            /* (48 kHz needs Felucca's generated FIR: 44.1 only) */
+#endif
 #define FELUCCA_UAC_MIDI_LAST 1      /* audio control, audio streaming, MIDI last: as Felucca 1.8 and the stock
                                       * firmware (iOS shows no audio device with MIDI as interface 1; macOS 13-15
                                       * neither, Felucca #67). bcdDevice 3.90: a host learns the new layout afresh */
 #define FELUCCA_USB_PRODUCT "PLAYLOOP FM"
+#if PLAYLOOP_TEL
+#define FELUCCA_UAC_STEMS 0          /* (PlayLoop FM BT TEL: the stems are built for 44.1 alone; 48 kHz for the phones here) */
+#else
 #define FELUCCA_UAC_STEMS 1          /* SETUP > USB STEMS: 6 channels to the computer (K S H P, master L R) */
+#endif
 #define FELUCCA_UAC_RING_ATTR __attribute__((section(".pool"), aligned(4)))   /* (6 KB: in the pool) */
+#if PLAYLOOP_BTA
+#define FELUCCA_UAC_DEEP 2           /* (the Bluetooth build's renders run longer: a half more in hand, +2.9 ms, no hold-crackle) */
+#endif
 #define FELUCCA_MIDI_IN_MS_ATTR __attribute__((section(".pool"), aligned(4)))   /* (when each MIDI message came: the clock's) */
 #define FELUCCA_USB_HOST 1           /* SETUP > USB GRID: the port hosts a Launchpad (as Tapform FM) */
 #define FELUCCA_MIRROR 1             /* the screen on another device: rows as SysEx, behind the music (fm1_mirror.h) */

@@ -54,11 +54,26 @@ const factory_t LAB_F[] = {
     {'P', "timbale", {1, 420, 0, 0.4f, 0, 0.05f, 5, 1, 3000, 1, 0, 0, 0.05f, 0.25f, 0.2f, 0, 0, 0.8f}},
     {'P', "rise", {0, 180, 0, 0.5f, 0, 0.4f, -24, 0, 2000, 0.7f, 0, 0, 0.01f, 0, 0.2f, 0, 0, 0.8f}},
     {'P', "glitch", {2, 2000, 0, 0.05f, 2, 6000, 1.5f, 1, 3000, 4, 0, 0, 0.04f, 0.5f, 0.8f, 0, 0, 0.6f}},
+    /* 2.2: synth voices (VOICE synth). wave 3, freq (a C), attack, decay, MACHINE (dual pulse tone bits), colour, sub,
+     * filter, cutoff, reso, envelope (octaves), glide, filter decay, noise, drive, eq hz, eq db, level */
+    {'T', "rubber", {3, 65.41f, 0, 0.55f, 0, 0.32f, 0.45f, 0, 280, 2.4f, 3.2f, 0, 0.16f, 0, 0.35f, 90, 3, 0.85f}},
+    {'T', "acid", {3, 65.41f, 0, 0.4f, 0, 0.12f, 0, 0, 230, 7.5f, 4.5f, 0.06f, 0.2f, 0, 0.55f, 0, 0, 0.8f}},
+    {'T', "sync", {3, 130.81f, 0.004f, 1.1f, 0, 0.9f, 0.2f, 0, 3800, 1.3f, 1.2f, 0.03f, 0.45f, 0, 0.3f, 2500, 3, 0.8f}},
+    {'T', "reese", {3, 65.41f, 0.01f, 1.6f, 0, 0.5f, 0.35f, 0, 700, 1.6f, 1.2f, 0.1f, 0.9f, 0, 0.5f, 0, 0, 0.85f}},
+    {'T', "brass", {3, 130.81f, 0.025f, 1, 2, 0.62f, 0, 0, 5000, 0.8f, 1, 0, 0.35f, 0, 0.25f, 1800, 2, 0.85f}},
+    {'T', "bell", {3, 523.25f, 0, 2.4f, 2, 0.9f, 0, 0, 9000, 0.7f, 0, 0, 1, 0, 0, 0, 0, 0.9f}},
+    {'T', "fm bass", {3, 65.41f, 0, 0.45f, 2, 0.48f, 0.35f, 0, 1800, 1.2f, 1.5f, 0, 0.12f, 0, 0.45f, 0, 0, 0.9f}},
+    {'T', "e.piano", {3, 261.63f, 0.002f, 1.6f, 2, 0.3f, 0, 0, 4500, 0.7f, 0.5f, 0, 0.7f, 0, 0.1f, 0, 0, 0.95f}},
+    {'T', "pad", {3, 130.81f, 0.7f, 4, 1, 0.3f, 0.25f, 0, 1100, 1.4f, 1.2f, 0, 2.5f, 0.03f, 0.15f, 3000, 2, 0.9f}},
+    {'T', "stab", {3, 130.81f, 0, 0.4f, 1, 0.55f, 0.2f, 0, 1500, 3.2f, 2.6f, 0, 0.16f, 0, 0.35f, 0, 0, 0.85f}},
+    {'T', "chip", {3, 523.25f, 0, 0.3f, 3, 0.68f, 0.3f, 0, 12000, 0.7f, 0, 0, 0.2f, 0, 0, 0, 0, 0.7f}},
+    {'T', "grit", {3, 65.41f, 0, 0.5f, 3, 0.95f, 0.5f, 0, 1900, 3, 2.2f, 0, 0.2f, 0, 0.6f, 0, 0, 0.85f}},
 };
 const int LAB_NF = (int)(sizeof LAB_F / sizeof LAB_F[0]);
 
 /* ------------------------------------------------------------ the sound lab's values */
-static const char *const L_WAVE[] = {"sine", "tri", "saw"};
+static const char *const L_WAVE[] = {"sine", "tri", "saw", "synth"};   /* synth (2.2): the voice of PL_SYNTH */
+static const char *const L_SWAVE[] = {"dual", "pulse", "tone", "bits"};
 static const char *const L_MOD[] = {"sweep", "fm", "noise"};
 static const char *const L_FILT[] = {"low", "band", "high"};
 static const char *const L_SHAPE[] = {"exp", "linear", "clap"};
@@ -76,7 +91,7 @@ static const labp_t AMT_ALT[3] = {
     {6, "AMOUNT", "depth of the mod", 0, 0, 0, 3, 0, 0.05f, 0, 2, 0},
 };
 const labp_t LABP[ENG_NPARAM] = {
-    {0, "WAVE", "sine, triangle or saw", L_WAVE, 3, 0, 2, 0, 0, 0, 6, 0},
+    {0, "WAVE", "sine, triangle, saw, or a synth", L_WAVE, 4, 0, 3, 0, 0, 0, 6, 0},
     {1, "PITCH", "body frequency in hz", 0, 0, 20, 9000, ST12, 0, 0, 0, 0},
     {2, "ATTACK", "fade in of the body", 0, 0, 0.001f, 0.3f, 1.25f, 0, 1, 1, 0},
     {3, "DECAY", "length of the body", 0, 0, 0.01f, 4, 1.12f, 0, 0, 1, 0},
@@ -100,6 +115,32 @@ const uint8_t LAB_COLS[5][4] = {
     {0, 1, 2, 3}, {4, 6, 5, 255}, {13, 7, 8, 9}, {10, 11, 12, 255}, {15, 16, 14, 17},
 };
 const char *const LAB_COLNAME[5] = {"OSC", "MOD", "NOISE", "ENV", "OUT"};
+
+/* a synth voice's 18 values (2.2): the same places, read as a synth (VOICE back to saw: a drum again) */
+const labp_t LABP_S[ENG_NPARAM] = {
+    {0, "VOICE", "a drum or a synth", L_WAVE, 4, 0, 3, 0, 0, 0, 6, 0},
+    {1, "NOTE", "the note it plays", 0, 0, 16, 4200, ST12, 0, 0, 7, 0},
+    {2, "ATTACK", "fade in", 0, 0, 0.001f, 2, 1.25f, 0, 1, 1, 0},
+    {3, "DECAY", "length of the note", 0, 0, 0.02f, 8, 1.12f, 0, 0, 1, 0},
+    {4, "MACHINE", "dual saws, pulses, fm tone or bits", L_SWAVE, 4, 0, 3, 0, 0, 0, 6, 0},
+    {5, "COLOR", "detune then sync, width, fm or crush", 0, 0, 0, 1, 0, 0.05f, 0, 2, 0},
+    {6, "SUB", "an octave below", 0, 0, 0, 1, 0, 0.05f, 0, 2, 0},
+    {7, "FILTER", "low, band or high pass", L_FILT, 3, 0, 2, 0, 0, 0, 6, 0},
+    {8, "CUTOFF", "filter in hz", 0, 0, 40, 16000, ST6, 0, 0, 0, 0},
+    {9, "RESO", "filter resonance", 0, 0, 0.5f, 12, 1.12f, 0, 0, 5, 0},
+    {10, "ENV", "filter envelope, octaves", 0, 0, -4, 6, 0, 0.25f, 0, 8, 0},
+    {11, "GLIDE", "slide into the next note", 0, 0, 0.005f, 1, 1.25f, 0, 1, 1, 0},
+    {12, "F.DECAY", "length of the filter envelope", 0, 0, 0.01f, 4, 1.12f, 0, 0, 1, 0},
+    {13, "NOISE", "noise into the filter", 0, 0, 0, 1, 0, 0.05f, 0, 2, 0},
+    {14, "DRIVE", "saturation", 0, 0, 0, 1, 0, 0.05f, 0, 2, 0},
+    {15, "EQ HZ", "eq band in hz", 0, 0, 40, 12000, ST6, 0, 0, 0, 0},
+    {16, "EQ DB", "eq boost or cut", 0, 0, -12, 12, 0, 1, 0, 4, 0},
+    {17, "LEVEL", "volume of the sound", 0, 0, 0, 1.5f, 0, 0.05f, 0, 2, 0},
+};
+const uint8_t LAB_COLS_S[5][4] = {
+    {0, 1, 4, 5}, {6, 13, 11, 255}, {7, 8, 9, 10}, {2, 3, 12, 255}, {15, 16, 14, 17},
+};
+const char *const LAB_COLNAME_S[5] = {"OSC", "MORE", "FILTER", "ENV", "OUT"};
 
 /* ------------------------------------------------------------ punch-in effects */
 static const float L_REP[] = {1, 2, 3, 4, 6, 8};
@@ -147,6 +188,6 @@ const fxdef_t FXDEF[NFX] = {
     {"PHASER", "rate",    2, 0.1f, 4.0f, 0, 0, 0, "hz", 0, 0, 1, 0.5f, FXE_PHASER},
     {"CHORUS", "depth",   1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 60, FXE_CHORUS},
     {"COMB", "feedback",  1, 0, 95, 0, 0, 0, "%", 0, 0, 0, 70, FXE_COMB},
-    {"SPACE", "size",     1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 50, FXE_SPACE},
+    {"ROOM", "size",     1, 0, 100, 0, 0, 0, "%", 0, 0, 0, 50, FXE_SPACE},
     {"DUB", "feedback",   1, 30, 95, 0, 0, 0, "%", 0, 0, 0, 70, FXE_DUB},
 };

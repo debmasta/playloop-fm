@@ -126,6 +126,59 @@ int main(int argc, char **argv)
         CHECK(mir_fingers_keys(&f) == (test_hit(10, 200) | test_hit(239, 3)));
         CHECK(mir_fingers_update(&f, t0, test_hit) == 0 && mir_fingers_keys(&f) == 0u);
     }
+    {   /* kits (2.0.2): a sound out packed, read back; the requests */
+        uint8_t raw[89], back[MIR_KIT_RAW], m[MIR_KIT_MSG];
+        uint32_t k, dn = 0, si = 99;
+        const uint8_t *d = 0;
+        static const uint8_t g[] = {0x7D, 'F', 'K', 1, 5}, pu[] = {0x7D, 'F', 'K', 3, 15, 0, 1}, dd[] = {0x7D, 'F', 'K', 5};
+        static const uint8_t bad[] = {0x7D, 'F', 'K', 1, 16};
+        for (i = 0; i < sizeof raw; i++) raw[i] = (uint8_t)(i * 37u + 200u);
+        n = mir_kit_sound(m, 5, 3, raw, sizeof raw);
+        CHECK(n <= MIR_KIT_MSG && m[0] == 0xF0u && m[4] == 2u && m[5] == 5u && m[6] == 3u && m[n - 1u] == 0xF7u);
+        for (k = 1; k < n - 1u; k++) CHECK(m[k] < 0x80u);
+        CHECK(mir_unpack7(back, m + 7, n - 8u, sizeof back) == sizeof raw && !memcmp(back, raw, sizeof raw));
+        CHECK(mir_kit_parse(g, sizeof g, &si, &d, &dn) == MIR_KIT_GET && si == 5u);
+        CHECK(mir_kit_parse(pu, sizeof pu, &si, &d, &dn) == MIR_KIT_PUT && si == 15u && dn == 2u && d == pu + 5);
+        CHECK(mir_kit_parse(dd, sizeof dd, &si, &d, &dn) == MIR_KIT_DONE);
+        CHECK(mir_kit_parse(bad, sizeof bad, &si, &d, &dn) == MIR_KIT_NONE && mir_parse(g, sizeof g) == MIR_NONE);
+        n = mir_kit_reply(m, 4u, 7u, 1u);
+        CHECK(n == 8u && m[4] == 4u && m[5] == 7u && m[6] == 1u && m[7] == 0xF7u);
+        CHECK(mir_kit_reply(m, 6u, 3u, 0u) == 7u);
+    }
+    {   /* the song for a WAV (2.0.2): the requests, the head, a piece back as it went */
+        uint8_t m[MIR_KIT_MSG + 4u], raw[MIR_SONG_CHUNK], back[MIR_SONG_CHUNK];
+        uint32_t si = 0, dn = 0;
+        const uint8_t *d = 0;
+        static const uint8_t sn[] = {0x7D, 'F', 'K', 7}, rd[] = {0x7D, 'F', 'K', 9, 0x05, 0x02, 0x01};
+        CHECK(mir_kit_parse(sn, sizeof sn, &si, &d, &dn) == MIR_SONG_SNAP);
+        CHECK(mir_kit_parse(rd, sizeof rd, &si, &d, &dn) == MIR_SONG_READ && si == (5u | 2u << 7 | 1u << 14));
+        n = mir_song_head(m, 12046u, 0x1ABCDEu, 15u, 0x23u);
+        CHECK(n == 14u && m[4] == 8u && (m[5] | m[6] << 7 | m[7] << 14) == 12046u && (m[8] | m[9] << 7 | (uint32_t)m[10] << 14) == 0x1ABCDEu);
+        CHECK(m[11] == 15u && m[12] == 0x23u && m[13] == 0xF7u);
+        for (i = 0; i < sizeof raw; i++) raw[i] = (uint8_t)(i * 91u + 7u);
+        n = mir_song_chunk(m, 300u, raw, sizeof raw);
+        CHECK(n <= sizeof m && m[4] == 0x0Au && (m[5] | m[6] << 7) == 300u && m[n - 1u] == 0xF7u);
+        for (i = 1; i < n - 1u; i++) CHECK(m[i] < 0x80u);
+        CHECK(mir_unpack7(back, m + 8, n - 9u, sizeof back) == sizeof raw && !memcmp(back, raw, sizeof raw));
+    }
+    {   /* songs both ways (2.0.2): a library slot, the user sounds, a piece in, what it is; the answers */
+        uint8_t m[16];
+        uint32_t si = 0, dn = 0;
+        const uint8_t *d = 0;
+        static const uint8_t lr[] = {0x7D, 'F', 'K', 0x0B, 16}, l0[] = {0x7D, 'F', 'K', 0x0B, 0}, ur[] = {0x7D, 'F', 'K', 0x10};
+        static const uint8_t up[] = {0x7D, 'F', 'K', 0x0C, 0, 1, 0, 0x7F, 1, 2};
+        static const uint8_t cm[] = {0x7D, 'F', 'K', 0x0E, 3, 12, 1, 2, 0, 4, 5, 0}, c9[] = {0x7D, 'F', 'K', 0x0E, 9, 1, 0, 0, 0, 0, 0, 0};
+        CHECK(mir_kit_parse(lr, sizeof lr, &si, &d, &dn) == MIR_LIB_READ && si == 16u);
+        CHECK(mir_kit_parse(l0, sizeof l0, &si, &d, &dn) == MIR_KIT_NONE);
+        CHECK(mir_kit_parse(ur, sizeof ur, &si, &d, &dn) == MIR_USER_READ);
+        CHECK(mir_kit_parse(up, sizeof up, &si, &d, &dn) == MIR_UP && si == 128u && d == up + 7 && dn == 3u);
+        CHECK(mir_kit_parse(cm, sizeof cm, &si, &d, &dn) == MIR_COMMIT && (si & 15u) == 3u && (si >> 4) == 12u && d == cm + 6 && d[0] == 1u);
+        CHECK(mir_kit_parse(c9, sizeof c9, &si, &d, &dn) == MIR_KIT_NONE);
+        n = mir_xfer_reply(m, 0x0Du, 300u, 1u);
+        CHECK(n == 10u && m[4] == 0x0Du && (m[5] | m[6] << 7) == 300u && m[8] == 1u && m[9] == 0xF7u);
+        n = mir_xfer_reply(m, 0x0Fu, 1u, 2u);
+        CHECK(n == 8u && m[4] == 0x0Fu && m[5] == 1u && m[6] == 2u && m[7] == 0xF7u);
+    }
     if (out) fclose(out);
     printf(fails ? "mirror: %d failed\n" : "mirror: ok\n", fails);
     return fails != 0;

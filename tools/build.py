@@ -51,6 +51,7 @@ VERSION = None
 DIAG = False                         # --diag: start-up stages drawn on the screen
 BLE = False                          # --ble: the Bluetooth MIDI build (firmware/ble, the JieLi BT libraries)
 BTA = False                          # --bta: Bluetooth audio out to headphones (firmware/bt, no JieLi libraries)
+TEL = False                          # --bta --tel: the phone's: USB audio in at 48 kHz too, no stems
 MEASURE = False                      # --ble --measure: link with room to spare, report the sizes, no package
 # the app's units: the sound engine at -O2 (the audio interrupt), everything else -Os
 APP_UNITS = ["pl_engine.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
@@ -247,7 +248,7 @@ def build_app():
     if BLE:                         # (large program: every unit may call the RAM-resident memcpy, --wrap=memcpy)
         flags += ["-Ifirmware", "-Ifirmware/ble", "-DPLAYLOOP_BLE=1", "-mllvm", "-pi32v2-large-program=true"]
     if BTA:                         # (the radio's drivers and the stack: header-only, in the platform unit)
-        flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"]
+        flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"] + (["-DPLAYLOOP_TEL=1"] if TEL else []) + (["-DFELUCCA_UAC_TONE=1"] if os.environ.get("PLAYLOOP_TONE") == "1" else [])
     if VERSION:
         flags.append(f'-DPL_VERSION="{VERSION}"')
     if DIAG:
@@ -305,6 +306,36 @@ def symv_in(syms, name):
 
 
 
+def ram_dsp_far_refs():
+    """every relocation in a .ram_dsp section of the app objects: anything but an absolute data address
+    (type 5, MOV_ABS32, to an object or section that is not code) is a reach into the flash"""
+    import struct
+    bad = []
+    for o in sorted(OUT.glob("*.o")):
+        e = o.read_bytes()
+        if e[:4] != b"\x7fELF" or e[4] != 1:
+            continue
+        shoff, = struct.unpack_from("<I", e, 0x20)
+        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", e, 0x2E)
+        sh = [struct.unpack_from("<IIIIIIIIII", e, shoff + i * shentsize) for i in range(shnum)]
+        def name(off, tab):
+            end = e.index(b"\0", sh[tab][4] + off)
+            return e[sh[tab][4] + off:end].decode()
+        names = [name(x[0], shstrndx) for x in sh]
+        for i, x in enumerate(sh):
+            if x[1] != 4 or names[x[7]] != ".ram_dsp":    # SHT_RELA for .ram_dsp
+                continue
+            symtab = sh[x[6]]
+            for k in range(x[5] // 12):
+                _, info, _ = struct.unpack_from("<IIi", e, x[4] + k * 12)
+                st = struct.unpack_from("<IIIBBH", e, symtab[4] + (info >> 8) * 16)
+                sname = name(st[0], symtab[6]) if st[0] else names[st[5]] if st[5] < shnum else "?"
+                target = names[st[5]] if 0 < st[5] < shnum else ""
+                if (info & 255) != 5 or (st[3] & 15) == 2 or (target.startswith(".text") and target != ".ram_dsp"):
+                    bad.append(f"{o.name}: {sname} (type {info & 255})")
+    return bad
+
+
 def check(img, syms, dis, rt):
     errors, notes = [], []
     m = re.search(r"^([0-9a-f]+) .*\s_start$", syms, re.M)
@@ -312,6 +343,15 @@ def check(img, syms, dis, rt):
         errors.append(f"_start is not at {APP_XIP:#x}")
     if img[:4] != bytes.fromhex("04818000"):
         errors.append(f"image starts with {img[:4].hex()}, not the entry stub")
+    rd0, rd1 = symv_in(syms, "_rd_start"), symv_in(syms, "_rd_end")
+    if rd1 > rd0:                   # the voices in RAM (pl_port.h PL_HOT): only data references, never a jump to flash
+        rt = "\n".join(ln for ln in rt.splitlines()     # (their FPU code confuses objdump: judged by relocations)
+                        if not (LINE.match(ln) and rd0 <= int(LINE.match(ln).group(1), 16) < rd1))
+        far = ram_dsp_far_refs()
+        if far:
+            errors.append(f".ram_dsp refers to code outside RAM: {far[:3]}")
+        else:
+            notes.append(f".ram_dsp: {rd1 - rd0} B of voice code in RAM, data references only")
     rt_calls = [ln.strip() for ln in rt.splitlines() if LINE.match(ln) and re.search(r"\bcall\b", ln)]
     if BLE:                         # the radio calibration calls within RAM: nothing indirect, nothing in XIP
         bad = []
@@ -362,8 +402,9 @@ def check(img, syms, dis, rt):
         (notes if MEASURE else errors).append(f"RAM headroom {ram_len - bss} B < {ram_min} B")
     if pool_len - pool < pool_min:
         (notes if MEASURE else errors).append(f"pool headroom {pool_len - pool} B < {pool_min} B")
-    if region["RAM"][0] + ram_len > region["POOL"][0] or region["POOL"][0] + pool_len > 0x01C74000:
-        (notes if MEASURE else errors).append("RAM and POOL overlap or reach the stacks (0x01C74000)")
+    stacks = 0x01C77000 if BTA else 0x01C74000     # (--bta: app_bta.ld gives the pool 12 KB of the main stack)
+    if region["RAM"][0] + ram_len > region["POOL"][0] or region["POOL"][0] + pool_len > stacks:
+        (notes if MEASURE else errors).append(f"RAM and POOL overlap or reach the stacks (0x{stacks:08X})")
     if MEASURE:
         notes.append(f"measure: RAM + pool need {bss + pool} B of {0x01C74000 - region['RAM'][0]}")
     return errors, notes
@@ -392,13 +433,14 @@ def mmio_check():
 
 
 def main():
-    global PRODUCT, VERSION, DIAG, BLE, BTA, MEASURE, OUT, LDR
+    global PRODUCT, VERSION, DIAG, BLE, BTA, TEL, MEASURE, OUT, LDR
     ap = argparse.ArgumentParser()
     ap.add_argument("--release", metavar="X.Y", help="release build: version string vX.Y in the package name")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
     ap.add_argument("--diag", action="store_true", help="diagnostic build: each start-up stage drawn on the screen")
     ap.add_argument("--ble", action="store_true", help="the Bluetooth MIDI build: build/playloop-bt.fwsc")
     ap.add_argument("--bta", action="store_true", help="Bluetooth audio out (headphones): build/playloop-bta.fwsc")
+    ap.add_argument("--tel", action="store_true", help="with --bta: USB audio in at 48 kHz too, no stems (phones): build/playloop-bta-tel.fwsc")
     ap.add_argument("--measure", action="store_true", help="(--ble) report the memory use only, no package")
     a = ap.parse_args()
     DIAG = a.diag
@@ -406,11 +448,13 @@ def main():
     name = "playloop-diag.fwsc" if a.diag else "playloop.fwsc"
     pkg_dir = OUT
     BTA = a.bta
+    TEL = a.tel and BTA
     if BTA and BLE:
         raise SystemExit("--bta and --ble: one radio, one of them")
     if BTA:
-        name = name.replace("playloop", "playloop-bta")
-        OUT = SRC / "build" / "bta"
+        tone = "-tone" if os.environ.get("PLAYLOOP_TONE") == "1" else ""
+        name = name.replace("playloop", ("playloop-bta-tel" if TEL else "playloop-bta") + tone)
+        OUT = SRC / "build" / (("bta-tel" if TEL else "bta") + tone)
         LDR = OUT / "loader"
     if BLE:
         import ble_libs
