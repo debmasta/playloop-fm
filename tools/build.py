@@ -248,7 +248,7 @@ def build_app():
     if BLE:                         # (large program: every unit may call the RAM-resident memcpy, --wrap=memcpy)
         flags += ["-Ifirmware", "-Ifirmware/ble", "-DPLAYLOOP_BLE=1", "-mllvm", "-pi32v2-large-program=true"]
     if BTA:                         # (the radio's drivers and the stack: header-only, in the platform unit)
-        flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"] + (["-DPLAYLOOP_TEL=1"] if TEL else [])
+        flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"] + (["-DPLAYLOOP_TEL=1"] if TEL else []) + (["-DFELUCCA_UAC_TONE=1"] if os.environ.get("PLAYLOOP_TONE") == "1" else [])
     if VERSION:
         flags.append(f'-DPL_VERSION="{VERSION}"')
     if DIAG:
@@ -452,8 +452,9 @@ def main():
     if BTA and BLE:
         raise SystemExit("--bta and --ble: one radio, one of them")
     if BTA:
-        name = name.replace("playloop", "playloop-bta-tel" if TEL else "playloop-bta")
-        OUT = SRC / "build" / ("bta-tel" if TEL else "bta")
+        tone = "-tone" if os.environ.get("PLAYLOOP_TONE") == "1" else ""
+        name = name.replace("playloop", ("playloop-bta-tel" if TEL else "playloop-bta") + tone)
+        OUT = SRC / "build" / (("bta-tel" if TEL else "bta") + tone)
         LDR = OUT / "loader"
     if BLE:
         import ble_libs
