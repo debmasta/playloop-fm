@@ -111,7 +111,10 @@ enum { LS_SINE, LS_TRI, LS_RAMP, LS_SQUARE, LS_SH, LS_DRIFT, LS_HIT, NLSHAPE };
 enum { SY_MACHINE, SY_COLOR, SY_SUB, SY_NOISE, SY_GLIDE, SY_RESO, SY_FENV, SY_DRIVE, NSYT };
 enum { LT_OFF, LT_LEVEL, LT_PITCH, LT_PAN, LT_DELAY, LT_DECAY, LT_TONE, LT_CHANCE, LT_FX, LT_SYN = LT_FX + NFXA,
        NLTGT = LT_SYN + NSYT };
-#define NLFO (NTRK + 1)                  /* 0: all tracks; 1..4: K S H P */
+#define NLFOG (NTRK + 1)                 /* the LFO groups: 0 all tracks; 1..4 K S H P */
+#define NLFOS 4                          /* LFOs in each group (2.2; before: one) */
+#define NLFO (NLFOG * NLFOS)
+#define LFO_N(g, s) ((g) * NLFOS + (s))  /* group g's LFO s */
 #define NLRATE 8                         /* 1/16 1/8 1/4 1/2 1 2 4 8 bars, always on the tempo */
 typedef struct { uint8_t shape, rate, tgt; int8_t dep; } lfo_t;   /* tgt LT_*; dep -100..100 */
 
@@ -244,6 +247,7 @@ void seq_hit_pit(int p);                /* the next audition / live note at this
 void seq_audition(int ch, int snd);
 int ch_silent(int ch);
 void seq_hit_vol(int v);                 /* the next pad hits at volume v 1..8 (0: the track's own) */
+void seq_step_put(int ch, int pos);      /* step input: the hit into that step of the pattern in use */
 int seq_live_pad(int ch);                /* REC: a pad lands on the nearest step of its track; 1 = placed */                   /* muted, or quiet because another track plays solo */
 void seq_enter_slot(int n, int before);  /* pattern n comes up: a pattern without a kit takes before's */
 uint32_t seq_swing_of(uint32_t tick);    /* how late that tick plays, samples */
@@ -340,9 +344,10 @@ void song_new(void);                     /* an empty song: demo pattern in 1 */
 void mix_send(void);
 void lfo_default(void);                  /* every LFO off: sine, a bar, depth 50 */
 int lfo_any(void);                       /* an LFO aims at something */
-int lfo_of_track(int ch);
+int lfo_of_track(int ch);                /* 1 an LFO plays on this track (one of its own or one for all) */
+int lfo_group_on(int g);                 /* the LFOs of group g that run: a bit each */
 int lfo_tgt_shown(int n, int t);        /* ... and offered now (the synth's values: only with a synth on the track) */
-int lfo_tgt_ok(int n, int t);            /* LFO n may aim at t (a track's own: what one track can do) */                /* 1 an LFO plays on this track (its own or the one for all) */
+int lfo_tgt_ok(int n, int t);            /* LFO n may aim at t (a track's own: what one track can do) */
 float lfo_wave(int n, float pos);        /* LFO n's wave at pos (steps since the start), -1..1 */
 float seq_pos_now(void);                 /* where the music is now, in steps; -1 stopped */
 extern const uint8_t LFO_RATE[NLRATE];   /* a cycle, in steps */

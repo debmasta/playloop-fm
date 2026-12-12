@@ -176,7 +176,7 @@
     <p>The four tracks are <kbd>K</kbd> kick, <kbd>S</kbd> snare, <kbd>H</kbd> hat and <kbd>P</kbd> perc. Each
       track has four sounds. The screen sits right above the keys: every column of steps lines up with its white
       key, and the bar at the bottom shows what <kbd>KNOB 1–4</kbd> do on this page.</p>
-    <p class="note">For PlayLoop FM 2.1.1. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
+    <p class="note">For PlayLoop FM 2.5.0. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
   </section>
 
   <section>
@@ -198,7 +198,7 @@
         <tr><td><kbd>PRESETS</kbd></td><td>Browse sounds: factory first, then your own.</td></tr>
         <tr><td><kbd>MASTER</kbd></td><td>Volume.</td></tr>
         <tr><td><kbd>OCT− OCT+</kbd></td><td>Page back and on. Both together: help.</td></tr>
-        <tr><td><kbd>PLAY REC</kbd></td><td>Start and stop. Record.</td></tr>
+        <tr><td><kbd>PLAY REC</kbd></td><td>Start and stop. Record: live while it plays, step by step while it stands.</td></tr>
       </table>
     </div>
   </section>
@@ -226,7 +226,7 @@
       <tr><td><kbd>HOME</kbd> again</td><td>Tracks</td><td>Length of K · S · H · P. A white key ends the picked track there. Hold a track key + knob: its clock, x2 · x1 · /2 · /4 (1/32 to 1/4), shown under its length.</td></tr>
       <tr><td><kbd>SCL</kbd></td><td>Pitch, held: keyboard</td><td>Note · Octave · Bend · Bend rate</td></tr>
       <tr><td><kbd>LFO</kbd></td><td>Groove</td><td>Delay · Pan · Note length · Swing (whole song)</td></tr>
-      <tr><td><kbd>LFO</kbd> again</td><td>LFO</td><td>Target · Shape · Rate · Depth of one LFO (see LFO below).</td></tr>
+      <tr><td><kbd>LFO</kbd> again</td><td>LFO</td><td>Target · Shape · Rate · Depth of one LFO; K S H P tabs, 1–4 rows (see LFO below).</td></tr>
       <tr><td><kbd>ENV</kbd></td><td>Sound</td><td>Tune · Decay · Tone · Morph target. <kbd>ENV</kbd> again: roll the dice on the sound, gently first, then harder. Hold <kbd>ENV</kbd>: roll the whole kit, wide (all 16 sounds, each its own way; the notes stay).</td></tr>
       <tr><td><kbd>EDIT</kbd></td><td>Synth</td><td>The sound's parameters, in five columns. <kbd>EDIT</kbd> again: next column. A synth voice has its own (see Synth voices).</td></tr>
       <tr><td><kbd>ARP</kbd></td><td>Random</td><td>Style · Density · Evolve · Every. <kbd>ARP</kbd> again: roll the track. Hold: roll everything, kit included.</td></tr>
@@ -264,6 +264,16 @@
       note's bend (Filter on a synth). With <kbd>REC</kbd> on and playing, each note lands on the nearest step with
       its pitch. <kbd>FX</kbd> held still fires the punch-ins. <kbd>SCL</kbd> again, or any other page: the keys
       are steps again.</p>
+    <p><b>Step input:</b> press <kbd>REC</kbd> while it stands, on a step page or the keyboard. The sequencer waits:
+      each note goes into the write position and the position moves on a step (past the track's end back to step 1).
+      <kbd>REC</kbd> blinks fast. On the keyboard the banner reads STEP IN and a strip under the keys shows the track's
+      steps, the write position inverted; the keys write, KNOB 2 moves the position (<kbd>OCT-</kbd>
+      <kbd>OCT+</kbd> keep the octave). On a step page the write position blinks on its key and is framed: the
+      sound keys <kbd>1</kbd>–<kbd>4</kbd> write that sound, <kbd>C</kbd> a rest (the step emptied), <kbd>U</kbd> one
+      back (emptied too), a white key puts the position there. A note goes over what was on the step. The steps
+      follow the track's clock: for an arp in eighths set the track to 1/8 first. A pad controller and notes in write
+      their track and sound; hits within 60 ms land on the same step. <kbd>PLAY</kbd> plays the result; with
+      <kbd>REC</kbd> still on, what you play from there is live. Each note is one undo step.</p>
     <p>A synth is one of four <b>machines</b>, each with its own Color. All of them drift a little, like two analogue
       oscillators, and run warm into the filter. The filter envelope also moves the machine's timbre, so a note
       opens and settles.</p>
@@ -298,9 +308,12 @@
   <section>
     <h2 data-caps="LFO">LFO</h2>
     <p>Waves that move things for you, always on the tempo. Press <kbd>LFO</kbd> twice (or pick LFO in the page map).
-      There are five: one for <b>all tracks</b> (the top row) and one of each track's own. The knobs set the one
-      framed: all tracks, until you tap <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd>. Tap the same key again
-      for all tracks. Holding a track key while you turn works too.</p>
+      There are twenty: four for <b>all tracks</b> and four of each track's own. The rail on the right is the tabs,
+      ALL K S H P; the one shown is inverted, and four pips under each tab show which of its LFOs are at work. The
+      page opens on ALL. Tap <kbd>K</kbd> <kbd>S</kbd> <kbd>H</kbd> <kbd>P</kbd> for that track's four, the same key
+      again for ALL. The black keys <kbd>1</kbd>–<kbd>4</kbd> (the sound keys) pick the row the knobs set; its number
+      turns black and the key lights up (a row at work glows half). Each tab keeps its row. Holding a track key
+      while you turn sets that track's picked row.</p>
     <ul>
       <li><kbd>KNOB 1</kbd> Target. On the notes: level, pitch, pan, delay, decay, tone, chance. Then the punch-in
         effects, each with its picture. A track's own LFO only offers what works on one track: REPEAT, ROLL, SKIP
@@ -316,7 +329,9 @@
         often they come on.</li>
     </ul>
     <p>Each row shows its wave with a dot where the music is. A <b>∿</b> in the top bar means an LFO is at work. The
-      LFOs are saved with the song. A punch-in you hold by hand wins over its LFO.
+      LFOs are saved with the song. A punch-in you hold by hand wins over its LFO. Several LFOs on one target add up
+      (two on PITCH at +100 reach two octaves); on an effect the strongest one wins. Older firmware loads a song with
+      each tab's first LFO.
       A track's own REPEAT or ROLL that starts where the track has no note holds on to its last note, so it never goes
       silent. A REPEAT or ROLL punched in for all tracks takes the tracks with a note where it starts; where none
       has one, the last moment that sounded.</p>

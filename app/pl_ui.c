@@ -29,6 +29,10 @@ static int8_t keys_on PL_POOL, keys_oct PL_POOL, keys_last PL_POOL;   /* the key
 static int white_of[NKEYS], black_of[NKEYS];     /* note key -> white index / black index, -1 */
 static uint32_t both_at;                         /* OCT- and OCT+ both down since */
 static int rec;                                  /* REC armed */
+static int stepin(void);
+static void sin_move(int d);
+static void sin_put(int ch);
+static void rec_toggle(void);
 static uint32_t undo_at;
 
 #define NAV_HOLD_MS 400u
@@ -180,9 +184,12 @@ void ui_init(void)
     U.full_redraw = 1;
 }
 
-static int8_t lfo_pick PL_POOL;                      /* LFO: 0 all tracks, 1..4 the track picked */
+static int8_t lfo_pick PL_POOL;                      /* LFO: the tab, 0 all tracks, 1..4 the track picked */
+static int8_t lfo_row[NLFOG] PL_POOL;                /* LFO: each tab's row the knobs set (2.2: 4 a tab) */
 int ui_lfo_pick(void) { return lfo_pick; }
-int ui_lfo_sel(void) { int h = tracks_held(); return h >= 0 ? h + 1 : lfo_pick; }   /* (a track key held: that one) */
+int ui_lfo_grp(void) { int h = tracks_held(); return h >= 0 ? h + 1 : lfo_pick; }   /* (a track key held: that one) */
+int ui_lfo_row(void) { return lfo_row[ui_lfo_grp()] & (NLFOS - 1); }
+int ui_lfo_sel(void) { return LFO_N(ui_lfo_grp(), ui_lfo_row()); }
 
 static void go_page(int p)
 {
@@ -319,6 +326,7 @@ static void knob(int k, int d)
     }
     if (ui_keys() && k < 2) {                        /* the keyboard: KNOB 1 the track, KNOB 2 the octave */
         if (k == 0) { Q.cur = (uint8_t)pl_clampi(Q.cur + (d > 0 ? 1 : -1), 0, NTRK - 1); U.full_redraw = 1; }
+        else if (stepin()) sin_move(d);             /* step input: KNOB 2 the write position */
         else keys_octave(d > 0 ? 1 : -1);
         return;
     }
@@ -859,8 +867,9 @@ static void track_pad(int ch, int keys)        /* keys: the FM-1's own black key
         toast(msg);
         return;
     }
-    if (ch != Q.cur) { Q.cur = ch; U.full_redraw = 1; }
     U.pad_flash[ch] = 6;
+    if (!keys && stepin()) { sin_put(ch); U.full_redraw = 1; return; }   /* a pad controller, notes in: step input */
+    if (ch != Q.cur) { Q.cur = ch; U.full_redraw = 1; }
     if (rec && Q.playing) {                         /* live recording: onto the nearest step (one take, one undo) */
         undo_touch(U_PATTERN, Q.cur_slot, 0);
         if (seq_live_pad(ch)) ui_mark_dirty();
@@ -917,8 +926,7 @@ void ui_grid_padmode(void)               /* the pad controller: punch-ins <-> fi
 }
 void ui_grid_rec(void)
 {
-    rec = !rec;
-    toast(rec ? "rec: play the pads" : "rec off");
+    rec_toggle();
 }
 
 static void sound_pad(int n)
@@ -926,6 +934,7 @@ static void sound_pad(int n)
     int i;
     step_t *s = cur_steps();
     CH[Q.cur].last.snd = (int8_t)n;
+    if (stepin() && !U.held_steps) { sin_put(Q.cur); U.full_redraw = 1; return; }   /* step input: this sound */
     if (U.held_steps) {
         undo_touch(U_TRACK, Q.cur_slot, Q.cur);
         for (i = 0; i < STEPS; i++)
@@ -976,13 +985,66 @@ static void keys_octave(int d)
     toast(msg);
     U.full_redraw = 1;
 }
+/* step input (2.2): REC on while it stands, on a step page or the keyboard. Each note goes into the write
+ * position and moves it on a step (the track's own length; past its end back to 1): the sequencer waits for the
+ * next. Keyboard: the keys write, KNOB 2 moves the position (OCT- / OCT+ keep the octave). Step pages: 1..4 write
+ * that sound, C a rest (the step emptied), U one back (emptied too), a white key puts the position there. A pad
+ * controller and notes in write their track and sound. PLAY plays; REC stays on: live from there. */
+static int8_t sin_pos PL_POOL;
+static int stepin(void)
+{
+    return rec && !Q.playing && !fx_mode() && (U.page == PG_STEP || U.page == PG_PITCH || U.page == PG_GROOVE);
+}
+int ui_stepin(void) { return stepin(); }
+static int sin_len(void) { const track_t *t = &S.pat[Q.cur_slot].t[Q.cur]; return t->len ? t->len : STEPS; }
+int ui_stepin_pos(void) { int l = sin_len(); return sin_pos >= 0 && sin_pos < l ? sin_pos : 0; }
+static void sin_move(int d)
+{
+    int l = sin_len(), p = ui_stepin_pos() + d;
+    if (p >= l) { p %= l; toast("step 1 again"); }
+    while (p < 0) p += l;
+    sin_pos = (int8_t)p;
+    U.full_redraw = 1;
+}
+static uint32_t sin_t PL_POOL;                       /* step input: the last write, when and on which track */
+static int8_t sin_ch PL_POOL;
+static void sin_put(int ch)
+{
+    int chord = ch != sin_ch && now_ms - sin_t < 60u;  /* another track within 60 ms (a pad controller's kick and
+                                                         * hat together): the same step, no move */
+    Q.cur = (uint8_t)ch;
+    if (chord) sin_move(-1);
+    undo_touch(U_TRACK, Q.cur_slot, ch);
+    seq_step_put(ch, ui_stepin_pos());
+    seq_audition(ch, CH[ch].last.snd & 3);
+    ui_mark_dirty();
+    sin_move(1);
+    sin_t = now_ms; sin_ch = (int8_t)ch;
+}
+static void sin_clear(void)
+{
+    undo_touch(U_TRACK, Q.cur_slot, Q.cur);
+    S.pat[Q.cur_slot].t[Q.cur].s[ui_stepin_pos()].on = 0;
+    ui_mark_dirty();
+    U.full_redraw = 1;
+}
+static void rec_toggle(void)
+{
+    rec = !rec;
+    if (rec && !Q.playing) sin_pos = (int8_t)U.cursor;   /* step input starts on the step picked */
+    if (!rec) toast("rec off");
+    else if (stepin()) toast(ui_keys() ? "step in: play the keys" : "step in: 1-4, C rest, U back");
+    else toast(U.page == PG_FX ? "rec: hold fx" : "rec: play the pads");
+}
+
 static void keys_note(int key)
 {
     int ch = Q.cur;
     keys_last = (int8_t)key;
     U.pad_flash[ch] = 6;
     seq_hit_pit(keys_pit(key));
-    if (rec && Q.playing) {                           /* live recording, as the pads: one take, one undo */
+    if (stepin()) sin_put(ch);                        /* step input: into the write position, on to the next */
+    else if (rec && Q.playing) {                      /* live recording, as the pads: one take, one undo */
         undo_touch(U_PATTERN, Q.cur_slot, 0);
         if (seq_live_pad(ch)) ui_mark_dirty();
     } else seq_audition(ch, CH[ch].last.snd & 3);
@@ -1014,6 +1076,11 @@ static void white_down(int w, int key)
         U.fx_row = w / 4;
         btn_used[B_FX] = 1;
         if (rec) undo_touch(U_LANE, Q.cur_slot, 0);
+        return;
+    }
+    if (stepin()) {                                   /* step input: the write position goes there */
+        key_used[key] = 1;
+        if (w < sin_len()) { sin_pos = (int8_t)w; U.full_redraw = 1; }
         return;
     }
     switch (U.page) {
@@ -1121,8 +1188,27 @@ static void black_down(int b, int key)
 {
     (void)key;
     U.bk_last = b;
-    if (b <= BK_P && U.page == PG_LFO) {               /* LFO: a track's own LFO; again: all tracks (on release) */
+    if (b <= BK_P && U.page == PG_LFO) {               /* LFO: a track's own LFOs; again: all tracks (on release) */
         U.full_redraw = 1;
+        return;
+    }
+    if (b >= BK_S1 && b <= BK_S4 && U.page == PG_LFO) {   /* LFO: 1..4 pick the row in the tab (2.2) */
+        static const char TR[4] = {'K', 'S', 'H', 'P'};
+        char msg[24];
+        int g = ui_lfo_grp();
+        lfo_row[g] = (int8_t)(b - BK_S1);
+        if (g) g_fmt(msg, sizeof msg, "LFO %d of %c", b - BK_S1 + 1, TR[g - 1]);
+        else g_fmt(msg, sizeof msg, "LFO %d of all", b - BK_S1 + 1);
+        toast(msg);
+        U.full_redraw = 1;
+        return;
+    }
+    if (stepin() && (b == BK_CLEAR || b == BK_UNDO)) {   /* step input: C a rest, U one back (both empty it) */
+        key_used[key] = 1;
+        if (b == BK_UNDO) sin_move(-1);
+        sin_clear();
+        if (b == BK_CLEAR) sin_move(1);
+        toast(b == BK_CLEAR ? "rest" : "back");
         return;
     }
     if (b <= BK_P) {
@@ -1162,7 +1248,7 @@ static void black_up(int b, int key, uint32_t held)
         char msg[24];
         if (key_used[key]) return;
         lfo_pick = (int8_t)(lfo_pick == b + 1 ? 0 : b + 1);
-        if (lfo_pick) g_fmt(msg, sizeof msg, "LFO: track %c", TR[b]); else pl_strncpy(msg, "LFO: all tracks", sizeof msg);
+        if (lfo_pick) g_fmt(msg, sizeof msg, "LFOs of %c", TR[b]); else pl_strncpy(msg, "LFOs of all tracks", sizeof msg);
         toast(msg);
         U.full_redraw = 1;
         return;
@@ -1195,8 +1281,7 @@ static void button_down(int b)
         toast(Q.playing ? "play" : "stop");
         break;
     case B_REC:
-        rec = !rec;
-        toast(rec ? (U.page == PG_FX ? "rec: hold fx" : "rec: play the pads") : "rec off");
+        rec_toggle();
         break;
     case B_HOME: break;                               /* on release: STEP; held: the page map */
     case B_SCL:
@@ -1732,7 +1817,7 @@ void ui_frame(const pl_input_t *in)
     {   /* a black key that needs a word in the band: a sound (its name), clear and undo (they want a hold).
          * Tracks show on the rail, mute on its light: they leave the band alone */
         uint32_t bk = 0;
-        for (i = BK_S1; i <= BK_S4; i++) bk |= 1u << BLACK_KEY[i];
+        if (U.page != PG_LFO) for (i = BK_S1; i <= BK_S4; i++) bk |= 1u << BLACK_KEY[i];   /* (LFO: they pick a row) */
         bk |= 1u << BLACK_KEY[BK_CLEAR] | 1u << BLACK_KEY[BK_UNDO];
         if (in->keys & bk) U.ks_focus_t = now_ms;
     }
@@ -1818,6 +1903,10 @@ void ui_leds(void)
     beat = Q.playing && (int32_t)(now - Q.beat_at) >= 0 && now - Q.beat_at < sp;
     if (Q.playing) pl_leds[B_PLAY] = beat ? LED_MID : LED_ON;   /* playing: lit, a dip on each beat (the backlight is the mid level) */
     if (rec) pl_leds[B_REC] = Q.rec_arm ? LED_ON : LED_BREATH;
+    if (stepin()) {                                  /* step input: REC blinks; on a step page the write position too */
+        int on = ((now / 6615u) & 1u) != 0;
+        pl_leds[B_REC] = on ? LED_ON : LED_OFF;
+    }
     pl_leds[B_FX] = Q.live_bits ? LED_ON : (Q.shown_bits ? LED_BREATH : back);
 
     /* white keys */
@@ -1854,12 +1943,21 @@ void ui_leds(void)
     }
     for (i = 0; i < 4; i++)
         pl_leds[NBTN + BLACK_KEY[BK_S1 + i]] = i == snd_cur() ? LED_ON : LED_GLOW;
+    if (U.page == PG_LFO) {                          /* LFO: 1..4 the rows of the tab: the one picked lit, one at work mid */
+        int on = lfo_group_on(ui_lfo_grp());
+        for (i = 0; i < 4; i++)
+            pl_leds[NBTN + BLACK_KEY[BK_S1 + i]] = i == ui_lfo_row() ? LED_ON : ((on >> i) & 1) ? LED_MID : LED_GLOW;
+    }
     /* M C U each their own light (the LEDs have one colour): M a soft glow (lit while the track is muted),
      * C fully lit (blinking while it erases), U breathing */
     pl_leds[NBTN + BLACK_KEY[BK_MUTE]] = (CH[Q.cur].mute || Q.solo == Q.cur) ? LED_ON : LED_MID;
     pl_leds[NBTN + BLACK_KEY[BK_CLEAR]] = (U.hold_kind == 1 || Q.erasing) ? (((now / 4410u) & 1u) ? LED_ON : LED_OFF)
                                                                           : LED_ON;
     pl_leds[NBTN + BLACK_KEY[BK_UNDO]] = LED_BREATH;
+    if (stepin() && !ui_keys()) {                    /* step input on a step page: the write position blinks */
+        pl_leds[NBTN + WHITE_KEY[ui_stepin_pos()]] = ((now / 6615u) & 1u) ? LED_ON : LED_OFF;
+        pl_leds[NBTN + BLACK_KEY[BK_UNDO]] = LED_ON;
+    }
     if (ui_keys() && !fx_mode()) {                   /* the keyboard: the white keys lit, the C keys brighter, the last note on */
         for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = white_of[i] >= 0 ? ((i - 7) % 12 == 0 ? LED_ON : LED_MID) : LED_GLOW;
         for (i = 0; i < NKEYS; i++) if ((prev.keys >> i) & 1u) pl_leds[NBTN + i] = LED_ON;
