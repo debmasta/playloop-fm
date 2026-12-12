@@ -1061,7 +1061,6 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
         for (i = 0; i < 8u; i++) b[3 + i] = H[(v >> (28u - 4u * i)) & 15u];
         b[11] = 0;
         g_caps(b, 8, 80, 2, C_PAPER);
-        g_caps(BTA_REV, 8, 100, 2, C_PAPER);
         {   /* what the core said (EMU: stack, DBG: writes, bus, PC limit), where it was, what was held */
             static const char *const N[5] = {"EMU ", "DBG ", "RET ", "SP  ", "EXC "};
             uint32_t vv[5];
@@ -1071,14 +1070,13 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
                 for (i = 0; i < 4u; i++) b[i] = N[k][i];
                 for (i = 0; i < 8u; i++) b[4 + i] = H[(vv[k] >> (28u - 4u * i)) & 15u];
                 b[12] = 0;
-                g_caps(b, 8, 124 + 20 * k, 2, C_PAPER);
+                g_caps(b, 8, 100 + 20 * k, 2, C_PAPER);
             }
-            for (k = 0; k < 4; k++) {                   /* the trace: the last branches taken */
-                for (i = 0; i < 8u; i++) b[9 * k + i] = H[(c->etm[k] >> (28u - 4u * i)) & 15u];
-                b[9 * k + 8] = ' ';
+            for (k = 0; k < 4; k++) {                   /* the trace: the last branches taken, two a line */
+                for (i = 0; i < 8u; i++) b[9 * (k & 1) + i] = H[(c->etm[k] >> (28u - 4u * i)) & 15u];
+                b[9 * (k & 1) + 8] = ' ';
+                if (k & 1) { b[17] = 0; g_caps(b, 8, 200 + 20 * (k >> 1), 2, C_PAPER); }
             }
-            b[35] = 0;
-            g_caps(b, 8, 226, 1, C_PAPER);
         }
 #endif
     }
