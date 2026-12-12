@@ -15,6 +15,7 @@
 #define FELUCCA_UAC 1                /* USB audio in on the computer: record PlayLoop over the cable (44.1 kHz) */
 #endif
 #if PLAYLOOP_TEL
+#define FELUCCA_UAC_STEADY48 1       /* (phones: 48 frames every packet, the resampler follows the fill: Android drops the rest) */
 #define FELUCCA_UAC_48K 1            /* (PlayLoop FM BT: 48 kHz offered too, uac_fir.h: Android asks for it, and resampling
                                       * there crackles on some phones; 44.1 stays the rate until a host asks) */
 #else
