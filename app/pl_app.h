@@ -196,6 +196,8 @@ typedef struct {
     uint8_t fx_on[NFX];                  /* what the sequencer plays at this step */
     float fx_use[NFX];
     uint32_t live_bits, shown_bits;
+    uint32_t fx_tap;                     /* punched in since the last step: a step at least, however short the tap */
+    uint32_t fx_tap_out, fx_tap_end;     /* the taps a step has taken: still heard until that step starts */
     int focus_fx;                        /* the effect the knobs bend, -1 */
     int rec_arm, erasing;
     int lane_pop[STEPS];

@@ -382,7 +382,7 @@ static void knob(int k, int d)
             for (f = 0; f < NFX; f++) {
                 int j;
                 if (!Q.fx_live[f]) continue;
-                Q.fx_live[f] = 0;                     /* (and no more recording of it under the hand) */
+                Q.fx_live[f] = 0; Q.fx_tap &= ~(1u << f);                     /* (and no more recording of it under the hand) */
                 j = fx_note_idx(f);
                 for (s2 = 0; s2 < STEPS; s2++) {
                     fxstep_t *e = &pt->fx[s2];
@@ -1744,8 +1744,15 @@ rest:
     for (i = 0; i < NTRK; i++) if (U.pad_flash[i]) { U.pad_flash[i]--; U.full_redraw = 1; }
 
     /* the sequencer: punch-in, recording, scheduling */
-    Q.live_bits = 0;
-    for (i = 0; i < NFX; i++) if (Q.fx_live[i]) Q.live_bits |= 1u << i;
+    {   /* a tap shorter than a step still gets its step (playing): kept until the sequencer has seen it */
+        static uint32_t was;
+        uint32_t held = 0;
+        for (i = 0; i < NFX; i++) if (Q.fx_live[i]) held |= 1u << i;
+        if (Q.playing) Q.fx_tap |= held & ~was; else Q.fx_tap = Q.fx_tap_out = 0;
+        was = held;
+        if ((int32_t)(eng_now() - Q.fx_tap_end) >= 0) Q.fx_tap_out = 0;
+        Q.live_bits = held | Q.fx_tap | Q.fx_tap_out;
+    }
     if (Q.focus_fx >= 0 && !Q.fx_live[Q.focus_fx] && U.page != PG_FX) Q.focus_fx = -1;
     Q.rec_arm = rec && Q.playing && (Q.live_bits || Q.erasing);
     if (Q.rec_arm && Q.live_bits) ui_mark_dirty();

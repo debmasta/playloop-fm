@@ -708,7 +708,8 @@ static void tick(uint32_t t)
     pat = &S.pat[Q.cur_slot];
     bpos = (int)(Q.tick_count % STEPS);
     Q.bar_shown = bpos;
-    live = Q.live_bits != 0;
+#define FX_HELD(k) (Q.fx_live[k] || ((Q.fx_tap >> (k)) & 1u))   /* held, or tapped since the last step */
+    for (k = 0, live = 0; k < NFX; k++) live |= FX_HELD(k);
     if (Q.rec_arm) {
         if (Q.erasing) {
             if (pat->fx[bpos].mask) Q.lane_pop[bpos] = 0;
@@ -717,7 +718,7 @@ static void tick(uint32_t t)
             fxstep_t *e = &pat->fx[bpos];
             e->mask = 0; e->sc = 0;
             for (k = 0; k < NFX; k++)
-                if (Q.fx_live[k]) {
+                if (FX_HELD(k)) {
                     int j = fx_note_idx(k);
                     e->mask |= 1u << k;
                     e->amt[FXA(k)] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
@@ -734,16 +735,16 @@ static void tick(uint32_t t)
     for (k = 0; k < NFX; k++) {
         int on;
         float a;
-        if (live) { on = Q.fx_live[k]; a = S.fxamt[k]; }
+        if (live) { on = FX_HELD(k); a = S.fxamt[k]; }
         else {
             on = (pat->fx[bpos].mask >> k) & 1u;
             a = on ? pat->fx[bpos].amt[FXA(k)] / 255.0f : S.fxamt[k];
         }
         {   /* its track scope: held, as punched in; recorded, as the lane has it; else (an LFO) all */
             int j = fx_note_idx(k);
-            if (j >= 0) fx_esc[j] = (uint8_t)(Q.fx_live[k] ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * NX_NIB(j))) & 15u : 0u);
+            if (j >= 0) fx_esc[j] = (uint8_t)(FX_HELD(k) ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * NX_NIB(j))) & 15u : 0u);
         }
-        if (k < NFXA && !Q.fx_live[k] && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
+        if (k < NFXA && !FX_HELD(k) && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
             int j = fx_note_idx(k);
             on = 1;
             if (j >= 0) fx_esc[j] = 0;
@@ -752,6 +753,9 @@ static void tick(uint32_t t)
         Q.fx_use[k] = a;
         if (on) bits |= 1u << k;
     }
+    for (k = 0; k < NFX; k++) if (Q.fx_live[k]) Q.fx_tap &= ~(1u << k);
+    Q.fx_tap_out = Q.fx_tap; Q.fx_tap_end = t; Q.fx_tap = 0;   /* (the taps: had their step, heard until it starts) */
+#undef FX_HELD
     fxq_push(t, bits);
 
     /* 1 = roll, 2 = repeat, 3 = half; the real position keeps running underneath */
