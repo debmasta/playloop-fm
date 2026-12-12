@@ -41,7 +41,8 @@ jobs:
           [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
           [ -f build/playloop-bta-tel.fwsc ] && files="build/playloop-bta-tel.fwsc $files"
           [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }
-          [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }   # (a crash's PC: what it was)
+          [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }
+          [ -f build/bta-tel/playloop.dis ] && { gzip -c build/bta-tel/playloop.dis > playloop-tel-dis.gz; files="$files playloop-tel-dis.gz"; }   # (the phone build's)   # (a crash's PC: what it was)
           tag=bta-dev; [ "$GITHUB_REF_NAME" = main ] || tag=bta-$GITHUB_REF_NAME   # (a try branch: its own release)
           gh release delete $tag -y --cleanup-tag 2>/dev/null || true
           gh release create $tag $files --prerelease --title "PlayLoop FM BT ($tag)" --notes "Bluetooth audio out: ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
