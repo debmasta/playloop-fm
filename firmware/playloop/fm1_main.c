@@ -1087,7 +1087,7 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
 #if PLAYLOOP_BTA
     {
         int k;
-        for (k = 0; k < 8; k++) { fm1_wdt_feed(); fm1_delay_ms(1000); }   /* (time for a photo) */
+        for (k = 0; k < 60; k++) { fm1_wdt_feed(); fm1_delay_ms(1000); }   /* (a minute for a photo; off and on skips it) */
     }
 #else
     fm1_delay_ms(3000);
