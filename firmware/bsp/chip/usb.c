@@ -234,7 +234,7 @@ static struct {
 #if FELUCCA_UAC_STEADY48
     volatile int32_t trim;       /* the phase step's trim, 1/65536 of a phase (the packet's servo sets it) */
     int32_t tacc;                /* its remainder */
-    int32_t avg, integ;          /* the servo: the fill (Q8, smoothed), its integral (Q8) */
+    int32_t avg, integ;          /* the servo: the fill (Q8, smoothed), its integral (Q4) */
     uint8_t seeded;
 #endif
 #if FELUCCA_UAC_TONE
@@ -1516,11 +1516,11 @@ static uint32_t uac_packet(uint32_t *d)
             int32_t err, t;
             rs.avg += (((int32_t)uac.fill_min << 8) - rs.avg) >> 8;
             err = rs.avg - (int32_t)((lo + hi) << 7);   /* Q8, from the band's middle */
-            if (!rs.seeded) { rs.seeded = 1; rs.integ = 3844 << 8; }      /* (a start: the I2S's own 44,117.6 against 44,100, x 147 x 65536) */
-            rs.integ += err / 10;
-            if (rs.integ > (16000 << 8)) rs.integ = 16384 << 8;
-            if (rs.integ < -(16000 << 8)) rs.integ = -(16000 << 8);
-            t = (rs.integ >> 8) + ((err * 100) >> 8);
+            if (!rs.seeded) { rs.seeded = 1; rs.integ = 3844 << 4; }   /* (a start: the I2S's own 44,117.6 against 44,100, x 147 x 65536) */
+            rs.integ += err / 160;                      /* (Q4: x 0.1) */
+            if (rs.integ > 16000 * 16) rs.integ = 16000 * 16;
+            if (rs.integ < -16000 * 16) rs.integ = -16000 * 16;
+            t = (rs.integ >> 4) + ((err * 100) >> 8);
             rs.trim = t > 16384 ? 16384 : t < -16384 ? -16384 : t;
         } else {
             rs.avg = (int32_t)((lo + hi) << 7);
