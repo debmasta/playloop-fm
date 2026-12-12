@@ -396,6 +396,13 @@ static void knob(int k, int d)
             toast(msg);
             ui_mark_dirty();
         }
+        else if (k == 2) {                            /* KNOB 3: the mix reverb (as on MIX: right ROOM, left SPACE) */
+            int step = (d > 1 || d < -1) ? d * 4 : d * 2;
+            int sv = pl_clampi(mix_verb() + step, -100, 100);
+            S.mix.verb = (uint8_t)(sv >= 0 ? sv : 100 - sv);
+            mix_send();
+            ui_mark_dirty();
+        }
         else if (k == 3) { fx_bend(Q.focus_fx, (float)d / 24.0f); ui_mark_dirty(); }
         break;
     case PG_LFO: {                                   /* the LFO picked (all tracks, or K S H P): target, shape, rate, depth */
