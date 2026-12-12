@@ -32,6 +32,12 @@ static inline void *pl_far(void *p) { void *volatile q = p; return q; }
 static inline void pl_memset(void *d, int v, size_t n)
 {
     uint8_t *p = (uint8_t *)d;
+    if ((((uintptr_t)p | n) & 3u) == 0) {          /* (aligned: a word at a time, the engine's big buffers) */
+        uint32_t *q = (uint32_t *)d, w = (uint32_t)(uint8_t)v * 0x01010101u;
+        n >>= 2;
+        while (n--) *q++ = w;
+        return;
+    }
     while (n--) *p++ = (uint8_t)v;
 }
 static inline void pl_memcpy(void *d, const void *s, size_t n)

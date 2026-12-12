@@ -1610,8 +1610,13 @@ static void render_block(float *outl, float *outr, int n)
             R[i] += yr * 0.7f;
         }
         ec_w = w; ec_lp = lp; ec_x = x > 1.0f ? 1.0f : x; ec_dub = dub; ec_hp = hpz;
-        if (pk < 0.0002f && !send) ec_quiet += (uint32_t)n; else ec_quiet = 0;
-        if (ec_quiet >= ECN) { pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = 0.0f; }
+        if (pk < 0.0002f && !send) {               /* rung out: cleared once (held on silence, not every block) */
+            uint32_t q0 = ec_quiet;
+            ec_quiet = q0 >= ECN * 2u ? q0 : q0 + (uint32_t)n;
+            if (q0 < ECN && ec_quiet >= ECN) { pl_memset(ec_buf, 0, sizeof ec_buf); ec_lp = 0.0f; }
+        } else {
+            ec_quiet = 0;
+        }
     }
 
     if ((mask & FXE_SPEW) || sp_quiet < SPN * 2u) {   /* spew: feedback delay, half rate */
@@ -1671,10 +1676,15 @@ static void render_block(float *outl, float *outr, int n)
         sp_c = wc * r; sp_s = sn * r;
         sp_w = sw_; sp_lp = lp; sp_hp = hp; sp_acc = acc; sp_pv = pv; sp_ov = ov;
         sp_send = sg; sp_fb = fb; sp_ph = ph; sp_dl = dl;
-        if (pk < 0.0002f && !on) sp_quiet += (uint32_t)n; else sp_quiet = 0;
-        if (sp_quiet >= SPN * 2u) {                /* rung out: clear, then sleep */
-            pl_memset(sp_buf, 0, sizeof sp_buf);
-            sp_lp = sp_hp = sp_acc = sp_pv = sp_ov = sp_send = sp_fb = 0.0f;
+        if (pk < 0.0002f && !on) {                 /* rung out: clear (once), then sleep */
+            uint32_t q0 = sp_quiet;
+            sp_quiet = q0 >= SPN * 4u ? q0 : q0 + (uint32_t)n;
+            if (q0 < SPN * 2u && sp_quiet >= SPN * 2u) {
+                pl_memset(sp_buf, 0, sizeof sp_buf);
+                sp_lp = sp_hp = sp_acc = sp_pv = sp_ov = sp_send = sp_fb = 0.0f;
+            }
+        } else {
+            sp_quiet = 0;
         }
     }
 
