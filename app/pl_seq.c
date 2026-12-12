@@ -257,9 +257,11 @@ static uint32_t ext_step_time(uint32_t prev, float plain)
     return pl_f2u(d < 1.0f ? 1.0f : d);
 }
 
+int8_t seq_xpose PL_POOL;                           /* the whole kit up or down, semitones (FX page, KNOB 2) */
+
 void seq_trigger(int i, const step_t *st, uint32_t when, float vm)
 {
-    float pit = (float)st->pit, dec = pl_powf(1.3f, (float)(st->len - 6)), amt = (float)st->bnd / 4.0f, xfm = 0.0f;
+    float pit = (float)(st->pit + seq_xpose), dec = pl_powf(1.3f, (float)(st->len - 6)), amt = (float)st->bnd / 4.0f, xfm = 0.0f;
     const shape_t *k = &SHAPE(i, st->snd & 3);
     float tune = k->tune, dk = k->dec, tone = k->tone, m = pl_clampf(S.morph + S.tmorph[i], 0.0f, 1.0f);
     int to = k->to;

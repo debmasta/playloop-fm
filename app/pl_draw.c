@@ -427,9 +427,15 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
         slot_label(&k[0], "Effect");
         pl_strncpy(k[0].value, FXDEF[fx].name, 20);
         k[0].frac = fx / 31.0f;
-        slot_label(&k[1], "Wipe");                     /* an effect held + KNOB 2: out of the lane (PlayLoop FM BT) */
-        pl_strncpy(k[1].value, "HOLD+TURN", 20);
-        k[1].frac = 0.0f;
+        if (Q.live_bits) {                             /* an effect held + KNOB 2: out of the lane (PlayLoop FM BT) */
+            slot_label(&k[1], "Wipe");
+            pl_strncpy(k[1].value, "TURN", 20);
+            k[1].frac = 0.0f;
+        } else {                                       /* else: every note up or down, semitones */
+            slot_label(&k[1], "Pitch");
+            if (seq_xpose) g_fmt(k[1].value, 20, "%+d ST", seq_xpose); else pl_strncpy(k[1].value, "0", 20);
+            k[1].frac = seq_xpose / 12.0f; k[1].bi = 1;
+        }
         {   /* KNOB 3: the mix reverb, both ways (as on MIX) */
             int sv = mix_verb();
             slot_label(&k[2], sv < 0 ? "Space" : sv ? "Room" : "Reverb");

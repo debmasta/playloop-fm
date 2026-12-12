@@ -375,9 +375,12 @@ static void knob(int k, int d)
             pattern_t *pt = &S.pat[Q.cur_slot];
             char msg[28];
             int f, n = 0, last = -1, s2;
+            if (!fx_any_live()) {                     /* nothing held: the whole kit, a semitone a click */
+                seq_xpose = (int8_t)pl_clampi(seq_xpose + d, -12, 12);
+                break;
+            }
             if (now_ms - wiped_at < 400u) break;      /* (one turn: once) */
             for (f = 0; f < NFX; f++) if (Q.fx_live[f]) { if (!n) undo_touch(U_LANE, Q.cur_slot, 0); n++; last = f; }
-            if (!n) { toast("hold an effect, turn KNOB 2"); break; }
             wiped_at = now_ms;
             for (f = 0; f < NFX; f++) {
                 int j;

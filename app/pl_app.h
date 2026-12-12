@@ -262,6 +262,7 @@ void cond_set(step_t *st, int c);
 extern const int8_t COND[7][2];
 
 /* sounds */
+extern int8_t seq_xpose;                 /* every note up or down, semitones -12..12 (live, not saved) */
 int mix_verb(void);                     /* the reverb, -100 (SPACE) .. 100 (ROOM) */
 void kit_send(int ch, int snd);          /* a sound of the pattern in use to the engine */
 void kit_send_slot(int n);               /* pattern n's kit */
