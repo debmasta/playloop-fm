@@ -162,7 +162,7 @@ static struct {
 static void bti_defaults(void)
 {
     bti.o_pat = 0, bti.o_agc = 0xFFu, bti.o_win = 0, bti.o_frq = 0, bti.o_pll = 0, bti.o_sweep = 1, bti.o_pwr = 11u;
-    bti.o_ble = 1, bti.o_prio = BTI_RUN_PRIO, bti.o_noclk = 0, bti.o_pcon = 0, bti.o_pclk = 0, bti.o_ppar = 0xFFu, bti.o_padj = 0;
+    bti.o_ble = 0, bti.o_prio = BTI_RUN_PRIO,   /* (o_ble 0: the LE block stays off: a test against the one-bit-off jumps) */ bti.o_noclk = 0, bti.o_pcon = 0, bti.o_pclk = 0, bti.o_ppar = 0xFFu, bti.o_padj = 0;
 }
 static const int8_t bti_sweep_tb[9] = {-120, -80, -40, -20, 0, 20, 40, 80, -120};   /* BR §7.1 (the library's steps) */
 
