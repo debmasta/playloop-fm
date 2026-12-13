@@ -43,7 +43,7 @@ void ble_wl82_rx_irq(void) {}
 #endif
 
 #define BTI_IRQ_PRIO 2u                            /* at boot: the library's (BR §9.3), below the audio (3) */
-#define BTI_RUN_PRIO 4u                            /* during a run (prio=N): above the audio (3), level with TIMER5 (4): never three deep (crashes with 5), so a
+#define BTI_RUN_PRIO 5u                            /* during a run (prio=N): above the audio (3) and TIMER5 (4), so a
                                                     * page answer is reprogrammed within the slot (BR §6.5) */
 #define BTI_CLK FM1_BR_CLK_MASK
 /* the radio's arbitration between BLE and BR/EDR (docs/BT-CLASSIC.md §9.1): each engine asks for the radio with a priority
@@ -161,7 +161,7 @@ static struct {
  * interrupt at priority 0 under the audio's (the user, 2026-10-20: the AirPods answered the page, never our FHS) */
 static void bti_defaults(void)
 {
-    bti.o_pat = 0, bti.o_agc = 0xFFu, bti.o_win = 0, bti.o_frq = 0, bti.o_pll = 0, bti.o_sweep = 1, bti.o_pwr = 11u;
+    bti.o_pat = 0, bti.o_agc = 0xFFu, bti.o_win = 0, bti.o_frq = 0, bti.o_pll = 0, bti.o_sweep = 1, bti.o_pwr = 7u;   /* (7, not stock 11: the radio's current, a test against the crashes) */
     bti.o_ble = 1, bti.o_prio = BTI_RUN_PRIO, bti.o_noclk = 0, bti.o_pcon = 0, bti.o_pclk = 0, bti.o_ppar = 0xFFu, bti.o_padj = 0;
 }
 static const int8_t bti_sweep_tb[9] = {-120, -80, -40, -20, 0, 20, 40, 80, -120};   /* BR §7.1 (the library's steps) */
