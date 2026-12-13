@@ -42,6 +42,7 @@ SECTIONS
     .noinit (NOLOAD) : { *(.noinit*) } > NOINIT
     .bt_heap (NOLOAD) : { . = ALIGN(8); _bt2_lo = .; *(.bt_heap*) . = ALIGN(4); _bt2_hi = .; } > NOINIT
     _guard0 = 0x01C77000; _ustack_lo = 0x01C77100; _ustack_top = 0x01C7A000;   /* (--bta: 11.75 KB; the main loop's worst is ~3 KB) */
-    _guard1 = 0x01C7A000; _sstack_lo = 0x01C7A100; _sstack_top = 0x01C7C000;
+    _guard1 = 0x01C7A000; _sstack_lo = 0x01C7A100; _sstack_top = 0x01C7BC00;
+    _canary_lo = 0x01C7BC00; _canary_hi = 0x01C7C000;   /* (NUAGE test: 1 KB under the noinit, watched: who writes there) */
     /DISCARD/ : { *(.comment) *(.note*) }
 }

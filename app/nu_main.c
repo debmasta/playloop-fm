@@ -172,6 +172,25 @@ static void top_line(const char *title)
         const char *bt = st >= 5 ? "BT" : st > 0 ? "bt" : "";
         g_text_r(bt, GW - 6, 3, C_PAPER);
     }
+#ifdef PL_FM1
+    {   /* the test's canary (fm1_main.c): a write under the noinit, where it landed and what */
+        extern volatile uint32_t nu_can_n, nu_can_addr, nu_can_val;
+        if (nu_can_n) {
+            static const char H[] = "0123456789ABCDEF";
+            char c[24];
+            int i;
+            uint32_t a = nu_can_addr & 0xFFFFu, v = nu_can_val;
+            c[0] = 'C'; c[1] = ' ';
+            for (i = 0; i < 4; i++) c[2 + i] = H[(a >> (12 - 4 * i)) & 15u];
+            c[6] = ' ';
+            for (i = 0; i < 8; i++) c[7 + i] = H[(v >> (28 - 4 * i)) & 15u];
+            c[15] = 0;
+            g_fill(0, 0, GW, 18, C_INK);
+            g_caps(c, 6, 3, 2, C_PAPER);
+            return;
+        }
+    }
+#endif
     g_fmt(b, sizeof b, "%d%%", (int)(nu_engine_load() * 100.0f));
     g_text_r(b, GW - 28, 3, C_PAPER);
 }

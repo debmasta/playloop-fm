@@ -77,6 +77,7 @@ static void audio_silence(void)              /* IRQs off: the DMA would loop sta
 }
 
 void nu_app_input(const float *l, const float *r, int n);   /* NUAGE (app/nu_main.c) */
+volatile uint32_t nu_can_n, nu_can_addr, nu_can_val;     /* (the canary: hits, the first's address and value) */
 void fm1_alnk0_irq(void)                     /* via isr_alnk0 (bsp/chip/fm1_isr.S) */
 {
     uint8_t p;
@@ -1084,6 +1085,12 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
                 uint32_t q;
                 vb = 0;
                 for (q = 0; q < 128u; q++) if ((FM1_VEC[q] >> 24) != 0x02u && (FM1_VEC[q] >> 24) != 0x01u) { vb = q; vv[4] = FM1_VEC[q]; break; }
+                {   /* the canary: a word under the noinit changed (its offset / 4 as Vnn, its value) */
+                    extern uint32_t _canary_lo[], _canary_hi[];
+                    uint32_t *cc;
+                    for (cc = _canary_lo; cc < _canary_hi; cc++) if (*cc != 0xA5C3A5C3u) { vb = 0x80u | ((uint32_t)(cc - _canary_lo) & 0x7Fu); vv[4] = *cc; break; }
+                    if (nu_can_n && !(vb & 0x80u)) { vb = 0xC0u | ((nu_can_addr - (uint32_t)(uintptr_t)_canary_lo) / 4u & 0x3Fu); vv[4] = nu_can_val; }
+                }
             }
             for (k = 0; k < 5; k++) {
                 for (i = 0; i < 4u; i++) b[i] = N[k][i];
@@ -1183,9 +1190,24 @@ static void pl_fm1_main(void)
     }
 #endif
 
+    {   /* NUAGE test: the 1 KB under the noinit (app_bta.ld _canary_lo/hi), out of the stacks, filled: who writes there */
+        extern uint32_t _canary_lo[], _canary_hi[];
+        uint32_t *c;
+        for (c = _canary_lo; c < _canary_hi; c++) *c = 0xA5C3A5C3u;
+    }
     for (;;) {
         uint32_t m = fm1_ms;
         fm1_wdt_feed();
+        {
+            extern uint32_t _canary_lo[], _canary_hi[];
+            uint32_t *c;
+            for (c = _canary_lo; c < _canary_hi; c++)
+                if (*c != 0xA5C3A5C3u) {
+                    if (!nu_can_n) { nu_can_addr = (uint32_t)(uintptr_t)c; nu_can_val = *c; }
+                    nu_can_n++;
+                    *c = 0xA5C3A5C3u;
+                }
+        }
         host_service(m);                         /* the Launchpad, when the port hosts it */
 #if PLAYLOOP_BLE
         bt_service();                            /* the radio's slice, the link, MIDI clock both ways */
