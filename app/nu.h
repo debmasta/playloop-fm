@@ -8,7 +8,7 @@
 
 #define NU_STREAMS 4
 #define NU_GRAINS 28
-#define NU_BYTES (300u * 1024u)          /* the sound, in the pool: LO 8 bit at 32 kHz ~9.6 s, HI 16 bit at 44.1 ~3.5 s */
+#define NU_BYTES (320u * 1024u)          /* the sound, in the pool: LO 8 bit at 32 kHz ~9.6 s, HI 16 bit at 44.1 ~3.5 s */
 #define NU_WAVE_W 232                    /* the overview's columns */
 
 enum { Q_LO, Q_HI };                     /* the capture's quality */
