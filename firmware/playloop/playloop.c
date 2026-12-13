@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * NUAGE FM-1 (on PlayLoop FM BT's platform) for the M-VAVE FM-1: the platform unit. The hardware layer is header-only
+ * (felucca-bsp, MPL-2.0); the app (the app directory's .c files) is compiled as units of its own and linked with this.
+ * Build options as Felucca's felucca.c. */
+#ifndef PL_VERSION
+#define PL_VERSION "0.1.0"
+#endif
+#ifndef FELUCCA_ID
+#define FELUCCA_ID "FM-1_970"   /* the package identity the installer sees (== the .fwsc marker): MODEL_NUMBER */
+#endif
+#define FELUCCA_FLASH 1              /* the flash driver: songs, user sounds, settings */
+#define FELUCCA_OTA 1                /* the M-UPGRADE update entry: the installer can replace PlayLoop (back to Felucca or stock) */
+#define FELUCCA_CDC 0                /* no serial console */
+#ifndef FELUCCA_UAC
+#define FELUCCA_UAC 1                /* USB audio in on the computer: record PlayLoop over the cable (44.1 kHz) */
+#endif
+#if PLAYLOOP_TEL
+#define FELUCCA_UAC_STEADY48 1       /* (phones: 48 frames every packet, the resampler follows the fill: Android drops the rest) */
+#define FELUCCA_UAC_48K 1            /* (PlayLoop FM BT: 48 kHz offered too, uac_fir.h: Android asks for it, and resampling
+                                      * there crackles on some phones; 44.1 stays the rate until a host asks) */
+#else
+#define FELUCCA_UAC_48K 0            /* (48 kHz needs Felucca's generated FIR: 44.1 only) */
+#endif
+#define FELUCCA_UAC_MIDI_LAST 1      /* audio control, audio streaming, MIDI last: as Felucca 1.8 and the stock
+                                      * firmware (iOS shows no audio device with MIDI as interface 1; macOS 13-15
+                                      * neither, Felucca #67). bcdDevice 3.90: a host learns the new layout afresh */
+#define FELUCCA_USB_PRODUCT "NUAGE FM-1"
+#define FELUCCA_UAC_OUT 1            /* NUAGE: the computer or the phone plays into the FM-1: the sound to catch */
+#if PLAYLOOP_TEL
+#define FELUCCA_UAC_STEMS 0          /* (PlayLoop FM BT TEL: the stems are built for 44.1 alone; 48 kHz for the phones here) */
+#else
+#define FELUCCA_UAC_STEMS 0          /* (NUAGE: no stems) */
+#endif
+#define FELUCCA_UAC_RING_ATTR __attribute__((section(".pool"), aligned(4)))   /* (6 KB: in the pool) */
+#if PLAYLOOP_BTA
+#define FELUCCA_UAC_DEEP 2           /* (the Bluetooth build's renders run longer: a half more in hand, +2.9 ms, no hold-crackle) */
+#endif
+#define FELUCCA_MIDI_IN_MS_ATTR __attribute__((section(".pool"), aligned(4)))   /* (when each MIDI message came: the clock's) */
+#define FELUCCA_USB_HOST 0           /* (NUAGE: no Launchpad) */
+#define FELUCCA_MIRROR 1             /* the screen on another device: rows as SysEx, behind the music (fm1_mirror.h) */
+#define MRQ 2048u                    /* its ring, bytes (a power of two; two whole rows at worst) */
+#define FM1_CRASH_CTX_N 1u
+#define RING_PUBLISH() __asm__ volatile("" ::: "memory")
+#define HALF_FRAMES 128u             /* I2S half buffer: 2.9 ms (usb.c sizes its audio ring by it) */
+
+#include <stdint.h>
+#include "fm1_time.h"
+#include "fm1_sys.h"
+#include "fm1_irq.h"
+#include "fm1_guard.h"
+#include "fm1_input.h"
+#include "fm1_jack.h"
+#include "fm1_timer.h"
+#include "fm1_audio.h"
+#include "fm1_adc.h"
+#include "fm1_lcd_hw.h"
+#include "fm1_flash.h"
+#include "../bsp/chip/libc.c"
+#include "../bsp/chip/usb.c"
+#include "../bsp/chip/ota.c"
+#include "fm1_trs.c"                         /* the 3.5 mm MIDI IN: the clock (Sync MIDI IN) */
+
+#include "pl_platform.h"
+#include "pl_ui.h"
+#include "pl_gfx.h"
+#include "pl_port.h"
+#include "fm1_mirror.h"
+
+extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
+extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
+#if PLAYLOOP_BLE || PLAYLOOP_BTA
+extern uint32_t _bt_lo[], _bt_hi[], _bt2_lo[], _bt2_hi[];   /* app_ble.ld, app_bta.ld */
+#endif
+
+#include "fm1_main.c"

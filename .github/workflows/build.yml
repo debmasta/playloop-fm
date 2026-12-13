@@ -1,0 +1,46 @@
+# NUAGE FM-1: every push to main (or a try* branch) builds the firmware (tools/build.py --bta: Bluetooth audio out,
+# USB audio both ways) and publishes it as the release "dev" (nuage.fwsc), with the build log
+name: Build
+on:
+  push:
+    branches: [main, 'try*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Host simulator
+        run: |
+          cd host && gcc -O1 -w -I../app nu_sim.c ../app/nu_engine.c ../app/nu_main.c ../app/nu_compat.c ../app/pl_gfx.c -lm -o nu_sim && ./nu_sim
+      - name: JieLi toolchain and AC79 SDK (cached)
+        uses: actions/cache@v5
+        with:
+          path: ~/.jieli
+          key: jieli-${{ hashFiles('tools/get_toolchain.sh', 'tools/ci_fetch_sdk.sh') }}
+      - name: Fetch toolchain and SDK
+        run: |
+          sudo apt-get install -y -q libtinfo5 libncurses5 || true
+          [ -e ~/.jieli/toolchain ] || tools/get_toolchain.sh
+          tools/ci_fetch_sdk.sh ~/.jieli/ac79-sdk
+      - name: Build firmware
+        run: |
+          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
+          set -o pipefail; python3 tools/build.py --bta 2>&1 | tee build.log
+      - name: Published as the release "dev"
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch build.log; files="build.log"
+          [ -f build/nuage.fwsc ] && files="build/nuage.fwsc $files"
+          [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > nuage-map.gz; files="$files nuage-map.gz"; }
+          [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > nuage-dis.gz; files="$files nuage-dis.gz"; }
+          tag=dev; [ "$GITHUB_REF_NAME" = main ] || tag=dev-$GITHUB_REF_NAME
+          gh release delete $tag -y --cleanup-tag 2>/dev/null || true
+          gh release create $tag $files --prerelease --title "NUAGE FM-1 ($tag)" --notes "${GITHUB_SHA::7}" --target "$GITHUB_SHA"

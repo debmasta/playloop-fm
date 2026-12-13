@@ -1,0 +1,339 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * NUAGE FM-1: the main loop's side. Three pages: CLOUD (the four streams on the sound), CATCH (a sound from the
+ * cable), BLUETOOTH (headphones, a speaker).
+ *
+ *   CLOUD     K1..K4   the selected stream: POS SIZE DENSITY PITCH (EDIT held: SPRAY SCAN WIDTH LEVEL)
+ *             SELECT   which stream (1..4)          ALGO  the room        PRESETS  the grains' shape
+ *             PLAY     the cloud on / off           SCL   the stream on / off
+ *             FX       freeze (held, or tapped: latched)                ENV   backwards: never, half, always
+ *             LFO      the stream wanders: off, a little, a lot         SEQ   a dice on the stream
+ *             ARP      keys gate the cloud (else they only transpose it) OCT-/OCT+  the keyboard's octave
+ *             keys     the cloud's pitch, while held (C4: as caught)
+ *   CATCH     REC      arm: the next sound from the cable is caught; REC again: stop
+ *             K1       LO (long, 8 bit 32 kHz) or HI (short, 16 bit 44.1 kHz)     K2  hear the cable (monitor)
+ *   BLUETOOTH SELECT the row, EDIT connect, FX power, SCL scan, SEQ hang up, ARP forget
+ *   HOME the cloud, REC the catch, GLO Bluetooth */
+#include "nu.h"
+#include "pl_app.h"
+#include "pl_ui.h"
+#include "pl_gfx.h"
+#include "pl_port.h"
+#include "pl_platform.h"
+
+uint8_t pl_leds[NLEDS];
+
+enum { P_CLOUD, P_CATCH, P_BT };
+static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct;
+static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
+static char toast_s[40];
+static int freeze_latched;
+static float knob_flash[4];
+static int last_knob = -1;
+static uint32_t last_knob_at;
+
+void toast(const char *s) { pl_strncpy(toast_s, s, sizeof toast_s); toast_until = now + 1400u; }
+
+/* ---------------------------------------------------------------- entry points */
+void pl_app_init(float sample_rate, uint32_t ms)
+{
+    nu_engine_init(sample_rate);
+    nu_demo_sound();
+    now = ms;
+    plat_set_palette(1, 0);              /* AMBER: black on amber */
+    plat_set_leds_level(1);
+    plat_set_usb_only(0);
+    plat_set_screen_safe(0);
+}
+
+void pl_app_audio(float *left, float *right, int n) { nu_engine_render(left, right, n); }
+
+/* the platform's: the cable's sound this block, before the render */
+void nu_app_input(const float *l, const float *r, int n) { nu_engine_input(l, r, n); }
+
+/* ---------------------------------------------------------------- controls */
+static int pressed(const pl_input_t *in, int b) { return (in->buttons & (1u << b)) && !(prev_buttons & (1u << b)); }
+static int held(const pl_input_t *in, int b) { return (in->buttons & (1u << b)) != 0; }
+
+static float stepf(float v, int d, float per) { return pl_clampf(v + (float)d * per, 0.0f, 1.0f); }
+
+static void dice(nu_stream_t *s)
+{
+    static pl_rng_t r = {0x1234567u};
+    s->pos = pl_rng_unit(&r);
+    s->spray = pl_rng_unit(&r) * 0.4f;
+    s->size = 0.2f + pl_rng_unit(&r) * 0.6f;
+    s->dens = 0.2f + pl_rng_unit(&r) * 0.6f;
+    s->pitch = (int)((pl_rng_unit(&r) * 5.0f)) * 12 / 2 - 12;   /* -12 -6 0 6 12 */
+    s->scan = (pl_rng_unit(&r) - 0.5f) * 0.8f;
+    s->pan = pl_rng_unit(&r);
+}
+
+static void knob(int k, int d)
+{
+    nu_stream_t *s = &NP.st[sel];
+    last_knob = k; last_knob_at = now;
+    if (page == P_CATCH) {
+        if (k == 0 && d) { cap_q = d > 0 ? Q_HI : Q_LO; }
+        if (k == 1) NP.monitor = stepf(NP.monitor, d, 0.05f);
+        return;
+    }
+    if (page != P_CLOUD) return;
+    if (!edit2) {
+        if (k == 0) s->pos = pl_wrap01(s->pos + (float)d * 0.004f);
+        if (k == 1) s->size = stepf(s->size, d, 0.01f);
+        if (k == 2) s->dens = stepf(s->dens, d, 0.01f);
+        if (k == 3) s->pitch = pl_clampi(s->pitch + d, -24, 24);
+    } else {
+        if (k == 0) s->spray = stepf(s->spray, d, 0.01f);
+        if (k == 1) s->scan = pl_clampf(s->scan + (float)d * 0.02f, -1.0f, 1.0f);
+        if (k == 2) s->pan = stepf(s->pan, d, 0.02f);
+        if (k == 3) s->level = stepf(s->level, d, 0.02f);
+    }
+}
+
+static void bt_controls(const pl_input_t *in)
+{
+    int rows = plat_bta_rows();
+    if (in->enc[E_SELECT]) bt_row = pl_clampi(bt_row + in->enc[E_SELECT], 0, rows > 0 ? rows - 1 : 0);
+    if (pressed(in, B_FX)) plat_bta_power(!plat_bta_on());
+    if (pressed(in, B_SCL)) { if (!plat_bta_on()) plat_bta_power(1); plat_bta_scan(); }
+    if (pressed(in, B_EDIT)) { if (plat_bta_connect(bt_row) < 0) toast("nothing on that row"); }
+    if (pressed(in, B_SEQ)) plat_bta_hangup();
+    if (pressed(in, B_ARP)) { if (plat_bta_forget(bt_row) == 0) toast("forgotten"); }
+}
+
+static void controls(const pl_input_t *in)
+{
+    int k, i;
+    uint32_t keys = in->keys;
+    if (pressed(in, B_HOME)) page = P_CLOUD;
+    if (pressed(in, B_GLO)) page = page == P_BT ? P_CLOUD : P_BT;
+    if (pressed(in, B_REC)) {
+        if (page != P_CATCH) { page = P_CATCH; }
+        else if (nu_capture_state() == CAP_IDLE) nu_capture_arm(cap_q);
+        else nu_capture_stop();
+    }
+    if (page == P_BT) { bt_controls(in); return; }
+
+    edit2 = held(in, B_EDIT);
+    for (k = 0; k < 4; k++) if (in->enc[E_K1 + k]) knob(k, in->enc[E_K1 + k]);
+    if (page == P_CATCH) {
+        if (pressed(in, B_PLAY)) NP.running = !NP.running;
+        return;
+    }
+    if (in->enc[E_SELECT]) sel = (sel + in->enc[E_SELECT] % 4 + 8) & 3;
+    if (in->enc[E_ALGO]) NP.room = stepf(NP.room, in->enc[E_ALGO], 0.02f);
+    if (in->enc[E_PRESETS]) NP.shape = stepf(NP.shape, in->enc[E_PRESETS], 0.05f);
+    if (pressed(in, B_PLAY)) NP.running = !NP.running;
+    if (pressed(in, B_SCL)) NP.st[sel].on = !NP.st[sel].on;
+    if (pressed(in, B_ENV)) {
+        float r = NP.st[sel].rev;
+        NP.st[sel].rev = r < 0.25f ? 0.5f : r < 0.75f ? 1.0f : 0.0f;
+        toast(NP.st[sel].rev == 0.0f ? "forwards" : NP.st[sel].rev < 0.75f ? "half backwards" : "backwards");
+    }
+    if (pressed(in, B_LFO)) {
+        float d = NP.st[sel].drift;
+        NP.st[sel].drift = d < 0.1f ? 0.3f : d < 0.6f ? 1.0f : 0.0f;
+        toast(NP.st[sel].drift == 0.0f ? "still" : NP.st[sel].drift < 0.6f ? "wanders a little" : "wanders a lot");
+    }
+    if (pressed(in, B_SEQ)) { dice(&NP.st[sel]); toast("dice"); }
+    if (pressed(in, B_ARP)) { NP.gate = !NP.gate; toast(NP.gate ? "keys play the cloud" : "keys transpose it"); }
+    if (pressed(in, B_OCTDN)) oct = pl_clampi(oct - 1, -2, 2);
+    if (pressed(in, B_OCTUP)) oct = pl_clampi(oct + 1, -2, 2);
+    if (pressed(in, B_FX)) { fx_down_at = now; NP.freeze = 1; }
+    if (!held(in, B_FX) && (prev_buttons & (1u << B_FX))) {   /* a tap latches, a hold is momentary */
+        if (now - fx_down_at < 250u) freeze_latched = !freeze_latched;
+        NP.freeze = (uint8_t)freeze_latched;
+    }
+    /* keys: the highest held sets the pitch (C4, key 7: as caught) */
+    NP.keys_down = keys != 0;
+    if (keys) {
+        int top = 0;
+        for (i = 0; i < NKEYS; i++) if (keys & (1u << i)) top = i;
+        if ((keys & ~prev_keys) || !(prev_keys)) NP.transpose = top - 7 + 12 * oct;
+    } else if (!NP.gate) NP.transpose = 0;
+    prev_keys = keys;
+}
+
+/* ---------------------------------------------------------------- the screen */
+static void bar(int x, int y, int w, float v)        /* a 0..1 bar */
+{
+    g_rect(x, y, w, 6, C_INK);
+    g_fill(x + 1, y + 1, (int)((float)(w - 2) * pl_clampf(v, 0.0f, 1.0f)), 4, C_INK);
+}
+
+static void top_line(const char *title)
+{
+    char b[24];
+    g_fill(0, 0, GW, 18, C_INK);
+    g_caps(title, 6, 3, 2, C_PAPER);
+    {
+        int st = plat_bta_state();
+        const char *bt = st >= 5 ? "BT" : st > 0 ? "bt" : "";
+        g_text_r(bt, GW - 6, 3, C_PAPER);
+    }
+    g_fmt(b, sizeof b, "%d%%", (int)(nu_engine_load() * 100.0f));
+    g_text_r(b, GW - 28, 3, C_PAPER);
+}
+
+static void draw_wave(int x0, int y0, int h)
+{
+    int c, mid = y0 + h / 2;
+    if (SND.len < 2u) { g_text_c("no sound yet: REC", GW / 2, mid - 6, C_INK); return; }
+    for (c = 0; c < NU_WAVE_W; c++) {
+        int a = mid - ((int)nu_wave_hi[c] - 128) * (h / 2) / 128, b = mid - ((int)nu_wave_lo[c] - 128) * (h / 2) / 128;
+        if (b < a) { int t = a; a = b; b = t; }
+        g_fill(x0 + c, a, 1, b - a + 1, C_INK);
+    }
+}
+
+static void draw_cloud(void)
+{
+    static const char *const NAMES1[4] = {"POS", "SIZE", "DENS", "PITCH"}, *const NAMES2[4] = {"SPRAY", "SCAN", "WIDTH", "LEVEL"};
+    const int wx = 4, wy = 24, wh = 92;
+    int s, i, n;
+    float gp[NU_GRAINS];
+    uint8_t gs[NU_GRAINS];
+    char b[24];
+    nu_stream_t *cur = &NP.st[sel];
+    top_line(NP.freeze ? "NUAGE  FROZEN" : NP.running ? "NUAGE" : "NUAGE  STOPPED");
+    draw_wave(wx, wy, wh);
+    /* the four lanes under the sound: each stream's spray around its head */
+    for (s = 0; s < NU_STREAMS; s++) {
+        const nu_stream_t *p = &NP.st[s];
+        int y = wy + wh + 4 + s * 9, hx = wx + (int)(nu_stream_head(s) * (float)NU_WAVE_W);
+        int sw = (int)(p->spray * (float)NU_WAVE_W);
+        if (s == sel) g_fill(0, y - 1, 3, 8, C_INK);
+        g_rect(wx, y, NU_WAVE_W, 7, C_INK);
+        if (!p->on || p->level <= 0.0f) { g_dither(wx + 1, y + 1, NU_WAVE_W - 2, 5); continue; }
+        if (sw > 0) g_fill(pl_clampi(hx - sw / 2, wx, wx + NU_WAVE_W - 1), y + 2, pl_mini(sw, NU_WAVE_W), 3, C_INK);
+        g_fill(hx - 1, y - 1, 3, 9, C_INK);
+        g_fill(hx - 2, wy, 1, wh, s == sel ? C_INK : C_XOR);         /* the head over the sound */
+    }
+    /* the live grains: dots on the sound */
+    n = nu_grain_dots(gp, gs, NU_GRAINS);
+    for (i = 0; i < n; i++) {
+        int x = wx + (int)(gp[i] * (float)NU_WAVE_W), y = wy + 6 + gs[i] * 20;
+        g_disc(x, y, 2, C_XOR);
+    }
+    /* the selected stream */
+    g_fmt(b, sizeof b, "STREAM %d%s", sel + 1, cur->on ? "" : "  OFF");
+    g_caps(b, 6, 156, 2, C_INK);
+    g_fmt(b, sizeof b, "%s%s", cur->rev > 0.0f ? "<<  " : "", cur->drift > 0.0f ? "~" : "");
+    g_text_r(b, GW - 6, 160, C_INK);
+    for (i = 0; i < 4; i++) {
+        int x = 4 + i * 59;
+        float v;
+        const char *nm = edit2 ? NAMES2[i] : NAMES1[i];
+        if (!edit2) v = i == 0 ? cur->pos : i == 1 ? cur->size : i == 2 ? cur->dens : ((float)cur->pitch + 24.0f) / 48.0f;
+        else v = i == 0 ? cur->spray : i == 1 ? (cur->scan + 1.0f) * 0.5f : i == 2 ? cur->pan : cur->level;
+        g_text(nm, x, 182, C_INK);
+        if (!edit2 && i == 3) g_fmt(b, sizeof b, "%+d", cur->pitch);
+        else if (edit2 && i == 1) g_fmt(b, sizeof b, "%+d", (int)(cur->scan * 100.0f));
+        else g_fmt(b, sizeof b, "%d", (int)(v * 100.0f + 0.5f));
+        g_caps(b, x, 196, 2, C_INK);
+        bar(x, 216, 54, v);
+        if (last_knob == i && now - last_knob_at < 600u) g_rect(x - 2, 179, 58, 46, C_INK);
+    }
+    g_fmt(b, sizeof b, "ROOM %d  SHAPE %d%s", (int)(NP.room * 100.0f), (int)(NP.shape * 100.0f), NP.gate ? "  GATE" : "");
+    g_text(b, 4, 228, C_INK);
+}
+
+static void draw_catch(void)
+{
+    char b[32];
+    int st = nu_capture_state();
+    float lv = nu_in_level(), mx = nu_capture_max_secs(cap_q);
+    top_line("NUAGE  CATCH");
+    g_caps(cap_q == Q_HI ? "HI" : "LO", 6, 28, 3, C_INK);
+    g_fmt(b, sizeof b, cap_q == Q_HI ? "16 bit 44.1 kHz  %d.%d s" : "8 bit 32 kHz  %d.%d s",
+          (int)mx, (int)(mx * 10.0f) % 10);
+    g_text(b, 60, 36, C_INK);
+    g_text("K1: LO / HI     K2: hear the cable", 6, 60, C_INK);
+    /* the level */
+    g_text("CABLE", 6, 84, C_INK);
+    bar(60, 86, 170, lv);
+    g_fill(60 + 2, 85, 1, 8, C_INK);
+    if (st == CAP_IDLE) {
+        g_caps("REC: CATCH", 6, 110, 2, C_INK);
+        g_text("play a sound on the computer", 6, 136, C_INK);
+        g_text("or the phone: its audio out", 6, 150, C_INK);
+        g_text("to NUAGE over the USB cable", 6, 164 - 0, C_INK);
+    } else if (st == CAP_ARMED) {
+        g_fill(0, 106, GW, 26, C_INK);
+        g_caps("WAITING...", 6, 110, 2, C_PAPER);
+        g_text("it starts with the sound", 6, 140, C_INK);
+    } else {
+        float s = nu_capture_secs();
+        g_fill(0, 106, GW, 26, C_INK);
+        g_fmt(b, sizeof b, "REC %d.%d s", (int)s, (int)(s * 10.0f) % 10);
+        g_caps(b, 6, 110, 2, C_PAPER);
+        bar(6, 140, 228, s / mx);
+        g_text("REC again: stop", 6, 152, C_INK);
+    }
+    draw_wave(4, 178, 42);
+    g_fmt(b, sizeof b, "monitor %d   HOME: the cloud", (int)(NP.monitor * 100.0f));
+    g_text(b, 6, 226, C_INK);
+}
+
+static void draw_bt(void)
+{
+    char name[18], b[32];
+    int r, rows = plat_bta_rows();
+    top_line("NUAGE  BLUETOOTH");
+    if (!plat_bta_avail()) { g_text("no Bluetooth in this build", 6, 40, C_INK); return; }
+    g_fmt(b, sizeof b, "%s  %s", plat_bta_on() ? "ON" : "OFF", plat_bta_status());
+    g_caps(b, 6, 26, 2, C_INK);
+    for (r = 0; r < rows && r < 8; r++) {
+        int k = plat_bta_row(r, name), y = 56 + r * 18;
+        if (!k) continue;
+        if (r == bt_row) g_fill(0, y - 2, GW, 16, C_INK);
+        g_fmt(b, sizeof b, "%s %s", k == 1 ? "*" : " ", name);
+        g_text(b, 8, y, r == bt_row ? C_PAPER : C_INK);
+    }
+    if (!rows) g_text("SCL: look for headphones", 6, 60, C_INK);
+    g_text("FX power  SCL scan  EDIT connect", 6, 206, C_INK);
+    g_text("SEQ hang up  ARP forget  (* known)", 6, 220, C_INK);
+}
+
+static void leds(void)
+{
+    int i;
+    pl_memset(pl_leds, 0, sizeof pl_leds);
+    pl_leds[B_PLAY] = NP.running ? LED_ON : LED_GLOW;
+    pl_leds[B_REC] = nu_capture_state() == CAP_REC ? LED_ON : nu_capture_state() == CAP_ARMED ? LED_BREATH : LED_GLOW;
+    pl_leds[B_FX] = NP.freeze ? LED_ON : LED_GLOW;
+    pl_leds[B_SCL] = NP.st[sel].on ? LED_ON : LED_GLOW;
+    pl_leds[B_ENV] = NP.st[sel].rev > 0.0f ? LED_ON : LED_GLOW;
+    pl_leds[B_LFO] = NP.st[sel].drift > 0.0f ? LED_ON : LED_GLOW;
+    pl_leds[B_ARP] = NP.gate ? LED_ON : LED_GLOW;
+    pl_leds[B_GLO] = page == P_BT ? LED_ON : LED_GLOW;
+    pl_leds[B_HOME] = page == P_CLOUD ? LED_ON : LED_GLOW;
+    pl_leds[B_SEQ] = LED_GLOW;
+    pl_leds[B_EDIT] = edit2 ? LED_ON : LED_GLOW;
+    for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = (prev_keys & (1u << i)) ? LED_ON : (i == 7 ? LED_MID : LED_OFF);
+}
+
+void pl_app_frame(const pl_input_t *in, uint32_t ms)
+{
+    now = ms;
+    NP.master = (float)in->master / 1023.0f;
+    controls(in);
+    prev_buttons = in->buttons;
+    if (nu_wave_dirty) {
+        nu_wave_build();
+        if (page == P_CATCH && SND.len > 256u && nu_capture_state() == CAP_IDLE) { page = P_CLOUD; toast("caught"); }
+    }
+    g_noclip();
+    g_clear(C_PAPER);
+    if (page == P_CLOUD) draw_cloud();
+    else if (page == P_CATCH) draw_catch();
+    else draw_bt();
+    if (now < toast_until) {
+        int w = g_text_w(toast_s) + 16;
+        g_fill(GW / 2 - w / 2, 100, w, 22, C_INK);
+        g_text_c(toast_s, GW / 2, 106, C_PAPER);
+    }
+    leds();
+    (void)knob_flash;
+}
