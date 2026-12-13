@@ -36,7 +36,7 @@
 #define FELUCCA_UAC_DEEP 2           /* (the Bluetooth build's renders run longer: a half more in hand, +2.9 ms, no hold-crackle) */
 #endif
 #define FELUCCA_MIDI_IN_MS_ATTR __attribute__((section(".pool"), aligned(4)))   /* (when each MIDI message came: the clock's) */
-#define FELUCCA_USB_HOST 0           /* (NUAGE: no Launchpad) */
+#define FELUCCA_USB_HOST 1           /* (the platform has it wired in: unused by NUAGE) */
 #define FELUCCA_MIRROR 1             /* the screen on another device: rows as SysEx, behind the music (fm1_mirror.h) */
 #define MRQ 2048u                    /* its ring, bytes (a power of two; two whole rows at worst) */
 #define FM1_CRASH_CTX_N 1u
