@@ -172,6 +172,12 @@ static void top_line(const char *title)
         const char *bt = st >= 5 ? "BT" : st > 0 ? "bt" : "";
         g_text_r(bt, GW - 6, 3, C_PAPER);
     }
+#ifdef PL_FM1
+    {   /* the one-bit-off jumps the platform put right (fm1_irq.h): shown while testing */
+        extern volatile uint32_t fm1_pc_fixups;
+        if (fm1_pc_fixups) { g_fmt(b, sizeof b, "fix %d", (int)fm1_pc_fixups); g_text_r(b, GW - 70, 3, C_PAPER); }
+    }
+#endif
     g_fmt(b, sizeof b, "%d%%", (int)(nu_engine_load() * 100.0f));
     g_text_r(b, GW - 28, 3, C_PAPER);
 }
