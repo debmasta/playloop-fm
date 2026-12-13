@@ -117,7 +117,6 @@ static int fm1_cpu1_fault_c(const uint32_t *f);   /* fm1_cpu1.h: 1 = the second 
  * f[0..15] r0..r15, f[16] reti, f[17] rete, f[18] retx, f[19] stub+6,
  * f[20] psr, f[21] icfg, f[22] usp, f[23] ssp, f[24] sp, f[25] interrupted rets.
  * Returns only to resume CPU0 after a fault of the second core's (FM1_CPU1) */
-volatile uint32_t fm1_pc_fixups;                 /* the one-bit-off jumps put right (see fm1_fault_c) */
 void fm1_fault_c(uint32_t *f)
 {
     static volatile uint32_t in_fault;
@@ -127,25 +126,6 @@ void fm1_fault_c(uint32_t *f)
     if (fm1_cpu1_fault_c(f))
         return;
 #endif
-    {   /* NUAGE / PlayLoop FM BT: with the radio on, now and then a jump lands one bit off: 0x0300xxxx or 0x0100xxxx
-         * for 0x0200xxxx (an interrupt's entry, a return), the PC limit stops it. Same code, put back on its feet:
-         * the return made right, the flags cleared, on as if nothing (not if it keeps happening: then the report) */
-        extern char _etext[];
-        static uint32_t win_ms, win_n;
-        uint32_t pc = f[16], hi = pc >> 24, fix = 0x02000000u | (pc & 0x00FFFFFFu), t = fm1_uptime_ms();
-        if ((FM1_DBG_MSG & (1u << 12)) && !(FM1_DBG_MSG & ~((1u << 12) | FM1_DBG_C1)) && FM1_EMU_MSG == 0u &&
-            (hi == 0x01u || hi == 0x03u) && fix >= 0x02000120u && fix < (uint32_t)(uintptr_t)_etext) {
-            if (t - win_ms > 1000u) { win_ms = t; win_n = 0; }
-            if (++win_n <= 8u) {
-                f[16] = fix;
-                fm1_pc_fixups++;
-                if (!(FM1_DBG_WR_EN & 1u)) FM1_DBG_WR_EN = 0xE7u;
-                FM1_DBG_MSG_CLR = 0xFFFFFFFFu;
-                if (FM1_DBG_WR_EN & 1u) FM1_DBG_WR_EN = 0xE7u;
-                return;
-            }
-        }
-    }
     fm1_irq_off();
     if (in_fault++)                           /* fault while reporting: reset at once */
         *(volatile uint32_t *)0x10000u |= 1u << 4;
