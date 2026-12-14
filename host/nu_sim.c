@@ -13,6 +13,9 @@ void nu_app_input(const float *l, const float *r, int n);
 int plat_flash_read(int s, uint32_t o, void *d, uint32_t n) { (void)s; (void)o; memset(d, 0xFF, n); return 0; }
 int plat_flash_erase(int s) { (void)s; return 0; }
 int plat_flash_prog(int s, uint32_t o, const void *src, uint32_t n) { (void)s; (void)o; (void)src; (void)n; return 0; }
+static unsigned char fakeflash[300000]; static int saved;
+int plat_snd_save(const void *h, uint32_t hn, const uint8_t *d, uint32_t n) { memcpy(fakeflash, h, hn); memcpy(fakeflash + 4096, d, n); saved = 1; return 0; }
+int plat_snd_load(void *h, uint32_t hn, uint8_t *d, uint32_t n) { if (!saved) { memset(h, 0xFF, hn); return 0; } memcpy(h, fakeflash, hn); if (d) memcpy(d, fakeflash + 4096, n); return 0; }
 void plat_set_palette(int i, int inv) { (void)i; (void)inv; }
 void plat_set_leds_level(int l) { (void)l; }
 void plat_set_usb_only(int m) { (void)m; }
@@ -84,6 +87,8 @@ int main(void)
     feed_tone = 0; press(B_REC); run(200);
     run(4000); shot("cloud_caught.ppm");
     press(B_GLO); run(100); shot("bt.ppm");
+    press(B_GLO); press(B_HOME); in.enc[E_K4] = 5; run(50); press(B_SAVE); run(300);
+    { uint32_t l0 = SND.len; int p0 = NP.st[0].pitch; pl_app_init(44117.647f, ms); run(200); printf("reload len %u (was %u) pitch %d (was %d)\n", SND.len, l0, NP.st[0].pitch, p0); }
     wav_write("nuage.wav");
     printf("len %u rate %u gain %.2f\n", SND.len, SND.rate, SND.gain);
     return 0;

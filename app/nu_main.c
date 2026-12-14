@@ -34,10 +34,59 @@ static uint32_t last_knob_at;
 void toast(const char *s) { pl_strncpy(toast_s, s, sizeof toast_s); toast_until = now + 1400u; }
 
 /* ---------------------------------------------------------------- entry points */
+/* the save: a header (the sound's form, a checksum, the settings), then the sound */
+#define NU_MAGIC 0x3155414Eu              /* "NAU1" */
+typedef struct {
+    uint32_t magic, len, rate, q, sum, gain_bits, np_size;
+    nu_params_t np;
+} nu_save_t;
+static nu_save_t SV;
+static int save_pending;
+
+static uint32_t snd_bytes(void) { return SND.len * (SND.q == Q_HI ? 2u : 1u); }
+static uint32_t sum_of(const uint8_t *p, uint32_t n) { uint32_t s = 0x9E3779B9u, i; for (i = 0; i < n; i++) s = (s << 5) + s + p[i]; return s; }
+
+static void do_save(void)
+{
+    uint32_t n = snd_bytes();
+    union { float f; uint32_t u; } g;
+    uint8_t run = NP.running;
+    int rc;
+    if (SND.len < 2u) { toast("nothing to save"); return; }
+    NP.running = 0;
+    pl_memset(&SV, 0, sizeof SV);
+    SV.magic = NU_MAGIC; SV.len = SND.len; SV.rate = SND.rate; SV.q = SND.q;
+    SV.sum = sum_of(nu_buf(), n);
+    g.f = SND.gain; SV.gain_bits = g.u;
+    SV.np_size = sizeof(nu_params_t); SV.np = NP; SV.np.running = run;
+    rc = plat_snd_save(&SV, sizeof SV, nu_buf(), n);
+    NP.running = run;
+    toast(rc ? "save failed" : "saved");
+}
+
+static int do_load(void)
+{
+    union { float f; uint32_t u; } g;
+    uint32_t n;
+    if (plat_snd_load(&SV, sizeof SV, 0, 0) || SV.magic != NU_MAGIC || SV.np_size != sizeof(nu_params_t) ||
+        SV.len < 2u || (SV.rate != 32000u && SV.rate != 44100u)) return 0;
+    n = SV.len * (SV.q == Q_HI ? 2u : 1u);
+    if (n > NU_BYTES) return 0;
+    if (plat_snd_load(&SV, sizeof SV, nu_buf(), n) || sum_of(nu_buf(), n) != SV.sum) return 0;
+    SND.len = 0;
+    SND.q = (uint8_t)SV.q; SND.rate = SV.rate;
+    g.u = SV.gain_bits; SND.gain = g.f;
+    NP = SV.np;
+    NP.keys_down = 0; NP.transpose = 0;
+    SND.len = SV.len;
+    nu_wave_dirty = 1;
+    return 1;
+}
+
 void pl_app_init(float sample_rate, uint32_t ms)
 {
     nu_engine_init(sample_rate);
-    nu_demo_sound();
+    if (!do_load()) nu_demo_sound();
     now = ms;
     plat_set_palette(1, 0);              /* AMBER: black on amber */
     plat_set_leds_level(1);
@@ -137,6 +186,7 @@ static void controls(const pl_input_t *in)
         toast(NP.st[sel].drift == 0.0f ? "still" : NP.st[sel].drift < 0.6f ? "wanders a little" : "wanders a lot");
     }
     if (pressed(in, B_SEQ)) { dice(&NP.st[sel]); toast("dice"); }
+    if (pressed(in, B_SAVE)) { save_pending = 3; toast("saving..."); }
     if (pressed(in, B_ARP)) { NP.gate = !NP.gate; toast(NP.gate ? "keys play the cloud" : "keys transpose it"); }
     if (pressed(in, B_OCTDN)) oct = pl_clampi(oct - 1, -2, 2);
     if (pressed(in, B_OCTUP)) oct = pl_clampi(oct + 1, -2, 2);
@@ -371,6 +421,7 @@ static void leds(void)
     pl_leds[B_GLO] = page == P_BT ? LED_ON : LED_GLOW;
     pl_leds[B_HOME] = page == P_CLOUD ? LED_ON : LED_GLOW;
     pl_leds[B_SEQ] = LED_GLOW;
+    pl_leds[B_SAVE] = save_pending ? LED_ON : LED_GLOW;
     pl_leds[B_EDIT] = edit2 ? LED_ON : LED_GLOW;
     for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = (prev_keys & (1u << i)) ? LED_ON : (i == 7 ? LED_MID : LED_OFF);
 }
@@ -399,4 +450,5 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     }
     leds();
     (void)knob_flash;
+    if (save_pending && --save_pending == 0) do_save();   /* (two frames: "saving..." is on the screen first) */
 }

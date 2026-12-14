@@ -738,6 +738,66 @@ int plat_flash_read(int s, uint32_t off, void *dst, uint32_t n)
     return 0;
 }
 
+/* NUAGE: the sound and its settings in Felucca's store (0x97000..0xE0000, fm1_flash.h FL_DATA): a header sector,
+ * then the sound. Installs never touch the store: the sound outlives updates and other firmwares (theirs that keep
+ * data there lose it). Saving mutes and takes a few seconds; the watchdog is fed. 0 = ok */
+#define NU_SND_HDR 0x97000u
+#define NU_SND_DAT 0x98000u
+#define NU_SND_END 0xE0000u
+int plat_snd_save(const void *hdr, uint32_t hn, const uint8_t *data, uint32_t n)
+{
+    static uint8_t page[256] __attribute__((aligned(4)));
+    uint32_t a, took, f, i, k;
+    int rc;
+    if (!flash_ok || hn > 4096u || NU_SND_DAT + n > NU_SND_END) return -1;
+    for (a = NU_SND_HDR; a < NU_SND_DAT + n; a += 4096u) {
+        fm1_wdt_feed();
+        f = irq_save();
+        audio_silence();
+        fm1__led_lines(0);
+        rc = FL_FAR(fl_erase4k_ram)(a, &took);
+        irq_restore(f);
+        if (rc) return rc;
+    }
+    for (i = 0; i < n; i += 256u) {          /* the sound first: the header last, so a cut save reads as none */
+        k = n - i > 256u ? 256u : n - i;
+        pl_memcpy(page, data + i, k);
+        if (!(i & 0x3FFFu)) fm1_wdt_feed();
+        f = irq_save();
+        fm1__led_lines(0);
+        rc = FL_FAR(fl_prog_ram)(NU_SND_DAT + i, page, k, &took);
+        irq_restore(f);
+        if (rc) return rc;
+    }
+    for (i = 0; i < hn; i += 256u) {
+        k = hn - i > 256u ? 256u : hn - i;
+        pl_memcpy(page, (const uint8_t *)hdr + i, k);
+        f = irq_save();
+        rc = FL_FAR(fl_prog_ram)(NU_SND_HDR + i, page, k, &took);
+        irq_restore(f);
+        if (rc) return rc;
+    }
+    return 0;
+}
+int plat_snd_load(void *hdr, uint32_t hn, uint8_t *data, uint32_t n)   /* hdr first; data may be 0 (only the header) */
+{
+    uint32_t a, k, f;
+    int rc;
+    if (!flash_ok || hn > 4096u || NU_SND_DAT + n > NU_SND_END) return -1;
+    for (a = 0; a < hn + n; a += k) {
+        uint8_t *d = a < hn ? (uint8_t *)hdr + a : data + (a - hn);
+        uint32_t off = a < hn ? NU_SND_HDR + a : NU_SND_DAT + (a - hn);
+        k = a < hn ? (hn - a > 256u ? 256u : hn - a) : (hn + n - a > 256u ? 256u : hn + n - a);
+        if (a >= hn && !data) break;
+        if (!(a & 0x3FFFu)) fm1_wdt_feed();
+        f = irq_save();
+        rc = FL_FAR(fl_read_ram)(off, d, k);
+        irq_restore(f);
+        if (rc) return rc;
+    }
+    return 0;
+}
+
 int plat_flash_erase(int s)
 {
     uint32_t took, f, a;

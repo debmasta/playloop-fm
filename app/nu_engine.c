@@ -354,6 +354,8 @@ void nu_engine_input(const float *l, const float *r, int n)
     }
 }
 
+uint8_t *nu_buf(void) { return buf; }
+
 /* ---------------------------------------------------------------- for the screen */
 uint32_t nu_engine_now(void) { return now_samples; }
 float nu_engine_load(void) { return load_avg; }

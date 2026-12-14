@@ -8,7 +8,7 @@
 
 #define NU_STREAMS 4
 #define NU_GRAINS 28
-#define NU_BYTES (320u * 1024u)          /* the sound, in the pool: LO 8 bit at 32 kHz ~9.6 s, HI 16 bit at 44.1 ~3.5 s */
+#define NU_BYTES (288u * 1024u)          /* the sound, in the pool: LO 8 bit at 32 kHz ~9.2 s, HI 16 bit at 44.1 ~3.3 s (it fits Felucca's store) */
 #define NU_WAVE_W 232                    /* the overview's columns */
 
 enum { Q_LO, Q_HI };                     /* the capture's quality */
@@ -71,5 +71,8 @@ int nu_grains_active(void);
 float nu_stream_head(int s);            /* where stream s reads now, 0..1 (for the screen) */
 int nu_grain_dots(float *pos, uint8_t *stream, int cap);   /* the live grains' places (the screen) */
 void nu_wave_build(void);               /* main loop: the overview from the sound */
-void nu_demo_sound(void);               /* a first sound (no capture yet): a few seconds made up */
+void nu_demo_sound(void);
+uint8_t *nu_buf(void);                  /* the sound's bytes (the save) */
+int plat_snd_save(const void *hdr, uint32_t hn, const uint8_t *data, uint32_t n);
+int plat_snd_load(void *hdr, uint32_t hn, uint8_t *data, uint32_t n);               /* a first sound (no capture yet): a few seconds made up */
 #endif
