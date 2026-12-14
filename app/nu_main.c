@@ -1,18 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * NUAGE FM-1: the main loop's side. Three pages: CLOUD (the four streams on the sound), CATCH (a sound from the
- * cable), BLUETOOTH (headphones, a speaker).
+ * NUAGE FM-1: the main loop's side. Pages: CLOUD (the four streams on the sound), CATCH (a sound from the cable),
+ * FX (the filter, the delay, the tempo), LFO (two of them, onto anything), KEYS (how the keys play the cloud),
+ * BLUETOOTH (headphones, a speaker).
  *
  *   CLOUD     K1..K4   the selected stream: POS SIZE DENSITY PITCH (EDIT held: SPRAY SCAN WIDTH LEVEL)
- *             SELECT   which stream (1..4)          ALGO  the room        PRESETS  the grains' shape
+ *             SELECT   which stream (1..4)          ALGO  the room (EDIT: the wander)    PRESETS  the shape (EDIT: backwards)
+ *             SEQ      the stream on the beat: DENSITY is then a division (EDIT+SEQ: a dice on the stream)
  *             PLAY     the cloud on / off           SCL   the stream on / off
- *             FX       freeze (held, or tapped: latched)                ENV   backwards: never, half, always
- *             LFO      the stream wanders: off, a little, a lot         SEQ   a dice on the stream
- *             ARP      keys gate the cloud (else they only transpose it) OCT-/OCT+  the keyboard's octave
- *             keys     the cloud's pitch, while held (C4: as caught)
+ *   FX        K1..K4   FILTER (left low-pass, right high-pass) RESO TIME FEEDBACK (EDIT: MIX TONE ROOM TEMPO)
+ *   LFO       SELECT   LFO 1 / 2   K1..K4 RATE SHAPE DEPTH DEST (EDIT: K1 SYNC, K4 the stream it moves)   SEQ sync
+ *   KEYS      K1..K4   ATTACK RELEASE MODE (TRANSPOSE, MONO, POLY) HOLD
+ *   anywhere  FX freeze (held, or tapped: latched)   ARP the keys' mode   keys: the pitch (C4: as caught)
+ *             OCT-/OCT+ the octave   SAVE   MIDI notes in (USB, the jack) play as the keys; a MIDI clock leads the tempo
  *   CATCH     REC      arm: the next sound from the cable is caught; REC again: stop
  *             K1       LO (long, 8 bit 32 kHz) or HI (short, 16 bit 44.1 kHz)     K2  hear the cable (monitor)
  *   BLUETOOTH SELECT the row, EDIT connect, FX power, SCL scan, SEQ hang up, ARP forget
- *   HOME the cloud, REC the catch, GLO Bluetooth */
+ *   HOME the cloud, REC the catch, GLO FX then Bluetooth, LFO the LFOs, ENV the keys */
 #include "nu.h"
 #include "pl_app.h"
 #include "pl_ui.h"
@@ -22,8 +25,8 @@
 
 uint8_t pl_leds[NLEDS];
 
-enum { P_CLOUD, P_CATCH, P_BT };
-static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct;
+enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS };
+static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct, lfo_sel;
 static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
 static char toast_s[40];
 static int freeze_latched;
@@ -41,6 +44,7 @@ typedef struct {
     nu_params_t np;
 } nu_save_t;
 static nu_save_t SV;
+#define NP_OLD ((uint32_t)(uintptr_t)&((nu_params_t *)0)->filter)   /* 0.1's settings: up to the freeze */
 static int save_pending;
 
 static uint32_t snd_bytes(void) { return SND.len * (SND.q == Q_HI ? 2u : 1u); }
@@ -68,7 +72,7 @@ static int do_load(void)
 {
     union { float f; uint32_t u; } g;
     uint32_t n;
-    if (plat_snd_load(&SV, sizeof SV, 0, 0) || SV.magic != NU_MAGIC || SV.np_size != sizeof(nu_params_t) ||
+    if (plat_snd_load(&SV, sizeof SV, 0, 0) || SV.magic != NU_MAGIC || SV.np_size < NP_OLD || SV.np_size > sizeof(nu_params_t) ||
         SV.len < 2u || (SV.rate != 32000u && SV.rate != 44100u)) return 0;
     n = SV.len * (SV.q == Q_HI ? 2u : 1u);
     if (n > NU_BYTES) return 0;
@@ -76,7 +80,8 @@ static int do_load(void)
     SND.len = 0;
     SND.q = (uint8_t)SV.q; SND.rate = SV.rate;
     g.u = SV.gain_bits; SND.gain = g.f;
-    NP = SV.np;
+    pl_memcpy(&NP, &SV.np, SV.np_size);  /* (a save from 0.1: the rest keeps its defaults) */
+    if (SV.np_size < sizeof(nu_params_t)) NP.keys = NP.gate ? K_MONO : K_TRANSPOSE;
     NP.keys_down = 0; NP.transpose = 0;
     SND.len = SV.len;
     nu_wave_dirty = 1;
@@ -104,6 +109,9 @@ static int pressed(const pl_input_t *in, int b) { return (in->buttons & (1u << b
 static int held(const pl_input_t *in, int b) { return (in->buttons & (1u << b)) != 0; }
 
 static float stepf(float v, int d, float per) { return pl_clampf(v + (float)d * per, 0.0f, 1.0f); }
+static float bipf(float v, int d, float per) { return pl_clampf(v + (float)d * per, -1.0f, 1.0f); }
+static float steps(float v, int d, int n) { int k = pl_clampi((int)(v * (float)(n - 1) + 0.5f) + d, 0, n - 1); return (float)k / (float)(n - 1); }
+static int cyc(int v, int d, int n) { return ((v + d) % n + n) % n; }
 
 static void dice(nu_stream_t *s)
 {
@@ -117,26 +125,61 @@ static void dice(nu_stream_t *s)
     s->pan = pl_rng_unit(&r);
 }
 
+static int held_n;
 static void knob(int k, int d)
 {
     nu_stream_t *s = &NP.st[sel];
+    nu_lfo_t *o = &NP.lfo[lfo_sel];
     last_knob = k; last_knob_at = now;
-    if (page == P_CATCH) {
+    switch (page) {
+    case P_CATCH:
         if (k == 0 && d) { cap_q = d > 0 ? Q_HI : Q_LO; }
         if (k == 1) NP.monitor = stepf(NP.monitor, d, 0.05f);
-        return;
-    }
-    if (page != P_CLOUD) return;
-    if (!edit2) {
-        if (k == 0) s->pos = pl_wrap01(s->pos + (float)d * 0.004f);
-        if (k == 1) s->size = stepf(s->size, d, 0.01f);
-        if (k == 2) s->dens = stepf(s->dens, d, 0.01f);
-        if (k == 3) s->pitch = pl_clampi(s->pitch + d, -24, 24);
-    } else {
-        if (k == 0) s->spray = stepf(s->spray, d, 0.01f);
-        if (k == 1) s->scan = pl_clampf(s->scan + (float)d * 0.02f, -1.0f, 1.0f);
-        if (k == 2) s->pan = stepf(s->pan, d, 0.02f);
-        if (k == 3) s->level = stepf(s->level, d, 0.02f);
+        break;
+    case P_CLOUD:
+        if (!edit2) {
+            if (k == 0) s->pos = pl_wrap01(s->pos + (float)d * 0.004f);
+            if (k == 1) s->size = stepf(s->size, d, 0.01f);
+            if (k == 2) s->dens = NP.sync[sel] ? steps(s->dens, d, 11) : stepf(s->dens, d, 0.01f);
+            if (k == 3) s->pitch = pl_clampi(s->pitch + d, -24, 24);
+        } else {
+            if (k == 0) s->spray = stepf(s->spray, d, 0.01f);
+            if (k == 1) s->scan = bipf(s->scan, d, 0.02f);
+            if (k == 2) s->pan = stepf(s->pan, d, 0.02f);
+            if (k == 3) s->level = stepf(s->level, d, 0.02f);
+        }
+        break;
+    case P_FX:
+        if (!edit2) {
+            if (k == 0) { NP.filter = bipf(NP.filter, d, 0.015f); if (pl_absf(NP.filter) < 0.0075f) NP.filter = 0.0f; }
+            if (k == 1) NP.reso = stepf(NP.reso, d, 0.01f);
+            if (k == 2) NP.dtime = steps(NP.dtime, d, 14);
+            if (k == 3) NP.dfb = stepf(NP.dfb, d, 0.01f);
+        } else {
+            if (k == 0) NP.dmix = stepf(NP.dmix, d, 0.02f);
+            if (k == 1) NP.dtone = stepf(NP.dtone, d, 0.02f);
+            if (k == 2) NP.room = stepf(NP.room, d, 0.02f);
+            if (k == 3) NP.bpm = pl_clampf((float)(int)(NP.bpm + 0.5f) + (float)d, 40.0f, 240.0f);
+        }
+        break;
+    case P_LFO:
+        if (!edit2) {
+            if (k == 0) o->rate = o->sync ? steps(o->rate, d, 10) : stepf(o->rate, d, 0.01f);
+            if (k == 1) o->shape = (uint8_t)cyc(o->shape, d > 0 ? 1 : -1, NLS_N);
+            if (k == 2) o->depth = bipf(o->depth, d, 0.02f);
+            if (k == 3) o->dest = (uint8_t)cyc(o->dest, d > 0 ? 1 : -1, LD_N);
+        } else {
+            if (k == 0) { o->sync = d > 0; if (o->sync) o->rate = steps(o->rate, 0, 10); }
+            if (k == 3) o->target = (uint8_t)cyc(o->target, d > 0 ? 1 : -1, NU_STREAMS + 1);
+        }
+        break;
+    case P_KEYS:
+        if (k == 0) NP.attack = stepf(NP.attack, d, 0.01f);
+        if (k == 1) NP.release = stepf(NP.release, d, 0.01f);
+        if (k == 2) NP.keys = (uint8_t)pl_clampi(NP.keys + (d > 0 ? 1 : -1), K_TRANSPOSE, K_POLY);
+        if (k == 3) { NP.hold = d > 0; if (!NP.hold) held_n = 0; }
+        break;
+    default: break;
     }
 }
 
@@ -151,12 +194,80 @@ static void bt_controls(const pl_input_t *in)
     if (pressed(in, B_ARP)) { if (plat_bta_forget(bt_row) == 0) toast("forgotten"); }
 }
 
+/* ---------------------------------------------------------------- the keys: which clouds sound, at which pitch */
+/* what is held (or latched), in the order it came: the FM-1's keys (0..NKEYS-1) and MIDI notes (100 + note) */
+#define HELD_N 16
+static int16_t held_id[HELD_N];
+static int8_t held_note[HELD_N];
+static int16_t v_id[NU_VOICES] = {-1, -1, -1, -1};
+static uint32_t v_age[NU_VOICES], age_ctr;
+static int8_t last_note;
+
+static int held_find(int id) { int i; for (i = 0; i < held_n; i++) if (held_id[i] == id) return i; return -1; }
+static void held_del(int i) { for (; i < held_n - 1; i++) { held_id[i] = held_id[i + 1]; held_note[i] = held_note[i + 1]; } held_n--; }
+
+static void key_down(int id, int note)
+{
+    int i = held_find(id);
+    if (NP.hold && i >= 0) { held_del(i); return; }   /* latched: a second press lets go */
+    if (i >= 0) return;
+    if (held_n == HELD_N) held_del(0);
+    held_id[held_n] = (int16_t)id; held_note[held_n] = (int8_t)note; held_n++;
+    last_note = (int8_t)note;
+}
+static void key_up(int id)
+{
+    int i;
+    if (NP.hold) return;
+    i = held_find(id);
+    if (i >= 0) held_del(i);
+}
+
+void nu_app_note(uint8_t status, uint8_t note, uint8_t vel)
+{
+    int on = (status & 0xF0u) == 0x90u && vel > 0u;
+    if (on) key_down(100 + note, (int)note - 60);
+    else key_up(100 + note);
+}
+
+static void voices(void)
+{
+    int v, i;
+    if (NP.keys != K_POLY) {
+        for (v = 1; v < NU_VOICES; v++) NV.gate[v] = 0;
+        for (v = 0; v < NU_VOICES; v++) v_id[v] = -1;
+        if (NP.keys == K_TRANSPOSE) {                    /* the cloud always sounds; the last key held moves it */
+            NV.note[0] = (int8_t)(held_n ? held_note[held_n - 1] : NP.hold ? last_note : 0);
+            NV.gate[0] = 1;
+        } else {                                         /* MONO: it sounds while a key is held, at the last one */
+            if (held_n) NV.note[0] = held_note[held_n - 1];
+            NV.gate[0] = held_n > 0;
+        }
+        return;
+    }
+    /* POLY: a cloud a key. Keys let go: their cloud's release; a new key: a free cloud, else the oldest */
+    for (v = 0; v < NU_VOICES; v++) if (v_id[v] < 0 || held_find(v_id[v]) < 0) { v_id[v] = -1; NV.gate[v] = 0; }
+    for (i = 0; i < held_n; i++) {
+        int best = -1;
+        for (v = 0; v < NU_VOICES; v++) if (v_id[v] == held_id[i]) break;
+        if (v < NU_VOICES) continue;
+        for (v = 0; v < NU_VOICES; v++)                  /* free: the quietest */
+            if (v_id[v] < 0 && (best < 0 || nu_voice_level(v) < nu_voice_level(best))) best = v;
+        if (best < 0) for (v = 0; v < NU_VOICES; v++) if (best < 0 || v_age[v] < v_age[best]) best = v;
+        v_id[best] = held_id[i]; v_age[best] = ++age_ctr;
+        NV.note[best] = held_note[i];
+        NV.gate[best] = 1;
+    }
+}
+
 static void controls(const pl_input_t *in)
 {
     int k, i;
     uint32_t keys = in->keys;
     if (pressed(in, B_HOME)) page = P_CLOUD;
-    if (pressed(in, B_GLO)) page = page == P_BT ? P_CLOUD : P_BT;
+    if (pressed(in, B_GLO)) page = page == P_FX ? P_BT : page == P_BT ? P_CLOUD : P_FX;
+    if (pressed(in, B_LFO)) page = page == P_LFO ? P_CLOUD : P_LFO;
+    if (pressed(in, B_ENV)) page = page == P_KEYS ? P_CLOUD : P_KEYS;
     if (pressed(in, B_REC)) {
         if (page != P_CATCH) { page = P_CATCH; }
         else if (nu_capture_state() == CAP_IDLE) nu_capture_arm(cap_q);
@@ -166,42 +277,56 @@ static void controls(const pl_input_t *in)
 
     edit2 = held(in, B_EDIT);
     for (k = 0; k < 4; k++) if (in->enc[E_K1 + k]) knob(k, in->enc[E_K1 + k]);
-    if (page == P_CATCH) {
-        if (pressed(in, B_PLAY)) NP.running = !NP.running;
-        return;
-    }
-    if (in->enc[E_SELECT]) sel = (sel + in->enc[E_SELECT] % 4 + 8) & 3;
-    if (in->enc[E_ALGO]) NP.room = stepf(NP.room, in->enc[E_ALGO], 0.02f);
-    if (in->enc[E_PRESETS]) NP.shape = stepf(NP.shape, in->enc[E_PRESETS], 0.05f);
     if (pressed(in, B_PLAY)) NP.running = !NP.running;
-    if (pressed(in, B_SCL)) NP.st[sel].on = !NP.st[sel].on;
-    if (pressed(in, B_ENV)) {
-        float r = NP.st[sel].rev;
-        NP.st[sel].rev = r < 0.25f ? 0.5f : r < 0.75f ? 1.0f : 0.0f;
-        toast(NP.st[sel].rev == 0.0f ? "forwards" : NP.st[sel].rev < 0.75f ? "half backwards" : "backwards");
+    if (page != P_CATCH) {
+        if (in->enc[E_SELECT]) {
+            if (page == P_LFO) lfo_sel = cyc(lfo_sel, in->enc[E_SELECT] > 0 ? 1 : -1, NU_LFOS);
+            else sel = (sel + in->enc[E_SELECT] % 4 + 8) & 3;
+        }
+        if (in->enc[E_ALGO]) {
+            if (page == P_CLOUD && edit2) NP.st[sel].drift = stepf(NP.st[sel].drift, in->enc[E_ALGO], 0.02f);
+            else NP.room = stepf(NP.room, in->enc[E_ALGO], 0.02f);
+        }
+        if (in->enc[E_PRESETS]) {
+            if (page == P_CLOUD && edit2) NP.st[sel].rev = stepf(NP.st[sel].rev, in->enc[E_PRESETS], 0.05f);
+            else NP.shape = stepf(NP.shape, in->enc[E_PRESETS], 0.05f);
+        }
+        if (pressed(in, B_SCL)) NP.st[sel].on = !NP.st[sel].on;
+        if (pressed(in, B_SEQ)) {
+            if (page == P_LFO) { nu_lfo_t *o = &NP.lfo[lfo_sel]; o->sync = !o->sync; if (o->sync) o->rate = steps(o->rate, 0, 10); toast(o->sync ? "LFO on the beat" : "LFO free"); }
+            else if (edit2) { dice(&NP.st[sel]); toast("dice"); }
+            else {
+                NP.sync[sel] = !NP.sync[sel];
+                if (NP.sync[sel]) NP.st[sel].dens = steps(NP.st[sel].dens, 0, 11);
+                toast(NP.sync[sel] ? "on the beat" : "free");
+            }
+        }
+        if (pressed(in, B_SAVE)) { save_pending = 3; toast("saving..."); }
+        if (pressed(in, B_ARP)) {
+            static const char *const M[3] = {"keys transpose", "keys play: mono", "keys play: poly"};
+            NP.keys = (uint8_t)cyc(NP.keys, 1, 3);
+            toast(M[NP.keys]);
+        }
+        if (pressed(in, B_OCTDN)) oct = pl_clampi(oct - 1, -2, 2);
+        if (pressed(in, B_OCTUP)) oct = pl_clampi(oct + 1, -2, 2);
+        if (pressed(in, B_FX)) { fx_down_at = now; NP.freeze = 1; }
+        if (!held(in, B_FX) && (prev_buttons & (1u << B_FX))) {   /* a tap latches, a hold is momentary */
+            if (now - fx_down_at < 250u) freeze_latched = !freeze_latched;
+            NP.freeze = (uint8_t)freeze_latched;
+        }
     }
-    if (pressed(in, B_LFO)) {
-        float d = NP.st[sel].drift;
-        NP.st[sel].drift = d < 0.1f ? 0.3f : d < 0.6f ? 1.0f : 0.0f;
-        toast(NP.st[sel].drift == 0.0f ? "still" : NP.st[sel].drift < 0.6f ? "wanders a little" : "wanders a lot");
+    /* the keys (C4, key 7: as caught) */
+    for (i = 0; i < NKEYS; i++) {
+        uint32_t b = 1u << i;
+        if ((keys & b) && !(prev_keys & b)) key_down(i, i - 7 + 12 * oct);
+        if (!(keys & b) && (prev_keys & b)) key_up(i);
     }
-    if (pressed(in, B_SEQ)) { dice(&NP.st[sel]); toast("dice"); }
-    if (pressed(in, B_SAVE)) { save_pending = 3; toast("saving..."); }
-    if (pressed(in, B_ARP)) { NP.gate = !NP.gate; toast(NP.gate ? "keys play the cloud" : "keys transpose it"); }
-    if (pressed(in, B_OCTDN)) oct = pl_clampi(oct - 1, -2, 2);
-    if (pressed(in, B_OCTUP)) oct = pl_clampi(oct + 1, -2, 2);
-    if (pressed(in, B_FX)) { fx_down_at = now; NP.freeze = 1; }
-    if (!held(in, B_FX) && (prev_buttons & (1u << B_FX))) {   /* a tap latches, a hold is momentary */
-        if (now - fx_down_at < 250u) freeze_latched = !freeze_latched;
-        NP.freeze = (uint8_t)freeze_latched;
+    if (!NP.hold && !keys) {                             /* (MIDI notes stay until their note off) */
+        for (i = held_n - 1; i >= 0; i--) if (held_id[i] < 100) held_del(i);
     }
-    /* keys: the highest held sets the pitch (C4, key 7: as caught) */
-    NP.keys_down = keys != 0;
-    if (keys) {
-        int top = 0;
-        for (i = 0; i < NKEYS; i++) if (keys & (1u << i)) top = i;
-        if ((keys & ~prev_keys) || !(prev_keys)) NP.transpose = top - 7 + 12 * oct;
-    } else if (!NP.gate) NP.transpose = 0;
+    NP.keys_down = held_n > 0;
+    NP.gate = NP.keys == K_MONO;
+    voices();
     prev_keys = keys;
 }
 
@@ -284,6 +409,30 @@ static void draw_wave(int x0, int y0, int h)
     }
 }
 
+/* the blue below: a title, four knobs (their names, values, bars; a bipolar one from its middle), a foot line */
+static void knob_panel(const char *title, const char *const nm[4], char val[4][12], const float fr[4], const uint8_t bp[4], const char *foot)
+{
+    int i;
+    char b[24];
+    g_caps(title, 6, Y_LOW + 4, 2, C_INK);
+    if (edit2) g_text_r("EDIT", GW - 6, Y_LOW + 6, C_INK);
+    for (i = 0; i < 4; i++) {
+        int x = 4 + i * 59;
+        g_text(nm[i], x, Y_LOW + 26, C_INK);
+        g_caps(val[i], x, Y_LOW + 40, g_caps_w(val[i], 2) > 56 ? 1 : 2, C_INK);
+        if (bp[i]) {
+            float c = pl_clampf(fr[i], 0.0f, 1.0f);
+            int m = x + 27, e = x + 1 + (int)(52.0f * c);
+            g_rect(x, Y_LOW + 60, 54, 6, C_INK);
+            overlay(e < m ? e : m, Y_LOW + 61, e < m ? m - e : e - m, 4);
+            g_fill(m, Y_LOW + 59, 1, 8, C_INK);
+        } else bar(x, Y_LOW + 60, 54, fr[i]);
+        if (last_knob == i && now - last_knob_at < 600u) g_rect(x - 2, Y_LOW + 23, 58, 46, C_INK);
+    }
+    (void)b;
+    if (foot) g_text(foot, 4, Y_LOW + 74, C_INK);
+}
+
 static float grain_frac(const nu_stream_t *p)        /* a grain's length, as a part of the sound */
 {
     float dur = 0.008f * pl_powf(125.0f, p->size), sp = (float)SND.rate * pl_exp2f((float)p->pitch / 12.0f);
@@ -292,7 +441,6 @@ static float grain_frac(const nu_stream_t *p)        /* a grain's length, as a p
 
 static void draw_cloud(void)
 {
-    static const char *const NAMES1[4] = {"POS", "SIZE", "DENS", "PITCH"}, *const NAMES2[4] = {"SPRAY", "SCAN", "WIDTH", "LEVEL"};
     const int wx = 4;
     int s, i, n;
     float gp[NU_GRAINS];
@@ -328,26 +476,28 @@ static void draw_cloud(void)
         g_fill(hx - 1, y - 1, 3, 9, C_INK);
     }
     /* below, in the blue: the selected stream */
-    g_fmt(b, sizeof b, "STREAM %d%s", sel + 1, cur->on ? "" : "  OFF");
-    g_caps(b, 6, Y_LOW + 4, 2, C_INK);
-    g_fmt(b, sizeof b, "%s%s", cur->rev > 0.0f ? "<<  " : "", cur->drift > 0.0f ? "~" : "");
-    g_text_r(b, GW - 6, Y_LOW + 6, C_INK);
-    for (i = 0; i < 4; i++) {
-        int x = 4 + i * 59;
-        float v;
-        const char *nm = edit2 ? NAMES2[i] : NAMES1[i];
-        if (!edit2) v = i == 0 ? cur->pos : i == 1 ? cur->size : i == 2 ? cur->dens : ((float)cur->pitch + 24.0f) / 48.0f;
-        else v = i == 0 ? cur->spray : i == 1 ? (cur->scan + 1.0f) * 0.5f : i == 2 ? cur->pan : cur->level;
-        g_text(nm, x, Y_LOW + 26, C_INK);
-        if (!edit2 && i == 3) g_fmt(b, sizeof b, "%+d", cur->pitch);
-        else if (edit2 && i == 1) g_fmt(b, sizeof b, "%+d", (int)(cur->scan * 100.0f));
-        else g_fmt(b, sizeof b, "%d", (int)(v * 100.0f + 0.5f));
-        g_caps(b, x, Y_LOW + 40, 2, C_INK);
-        bar(x, Y_LOW + 60, 54, v);
-        if (last_knob == i && now - last_knob_at < 600u) g_rect(x - 2, Y_LOW + 23, 58, 46, C_INK);
+    g_fmt(b, sizeof b, "STREAM %d%s%s", sel + 1, cur->on ? "" : "  OFF", NP.sync[sel] ? "  SYNC" : "");
+    {
+        static const char *const N1[4] = {"POS", "SIZE", "DENS", "PITCH"}, *const N2[4] = {"SPRAY", "SCAN", "WIDTH", "LEVEL"};
+        char v[4][12];
+        float f[4];
+        uint8_t bp[4] = {0, 0, 0, 0};
+        char foot[40];
+        if (!edit2) {
+            f[0] = cur->pos; f[1] = cur->size; f[2] = cur->dens; f[3] = ((float)cur->pitch + 24.0f) / 48.0f; bp[3] = 1;
+            g_fmt(v[0], 12, "%d", (int)(f[0] * 100.0f + 0.5f)); g_fmt(v[1], 12, "%d", (int)(f[1] * 100.0f + 0.5f));
+            if (NP.sync[sel]) g_fmt(v[2], 12, "%s", nu_sync_name(cur->dens)); else g_fmt(v[2], 12, "%d", (int)(f[2] * 100.0f + 0.5f));
+            g_fmt(v[3], 12, "%+d", cur->pitch);
+            g_fmt(foot, sizeof foot, "ROOM %d  SHAPE %d  %s", (int)(NP.room * 100.0f), (int)(NP.shape * 100.0f),
+                  NP.keys == K_POLY ? "POLY" : NP.keys == K_MONO ? "MONO" : "");
+        } else {
+            f[0] = cur->spray; f[1] = (cur->scan + 1.0f) * 0.5f; f[2] = cur->pan; f[3] = cur->level; bp[1] = 1;
+            g_fmt(v[0], 12, "%d", (int)(f[0] * 100.0f + 0.5f)); g_fmt(v[1], 12, "%+d", (int)(cur->scan * 100.0f));
+            g_fmt(v[2], 12, "%d", (int)(f[2] * 100.0f + 0.5f)); g_fmt(v[3], 12, "%d", (int)(f[3] * 100.0f + 0.5f));
+            g_fmt(foot, sizeof foot, "ALGO WANDER %d  PRESETS BACK %d", (int)(cur->drift * 100.0f + 0.5f), (int)(cur->rev * 100.0f + 0.5f));
+        }
+        knob_panel(b, edit2 ? N2 : N1, v, f, bp, foot);
     }
-    g_fmt(b, sizeof b, "ROOM %d  SHAPE %d%s", (int)(NP.room * 100.0f), (int)(NP.shape * 100.0f), NP.gate ? "  GATE" : "");
-    g_text(b, 4, Y_LOW + 74, C_INK);
 }
 
 static void draw_catch(void)
@@ -387,6 +537,162 @@ static void draw_catch(void)
     g_text(b, 6, 226, C_INK);
 }
 
+static void note_name(int semis, char *b, int cap)
+{
+    static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    int n = 60 + semis;
+    if (n < 0) n = 0;
+    g_fmt(b, cap, "%s%d", N[n % 12], n / 12 - 1);
+}
+
+static void tempo_text(char *b, int cap)
+{
+    g_fmt(b, cap, "%s %d", nu_clock_ext() ? "EXT" : "BPM", (int)(nu_clock_bpm() + 0.5f));
+}
+
+/* FX: the filter's curve over the sound's band, the delay's echoes, left and right */
+static void draw_fx(void)
+{
+    static const char *const N1[4] = {"FILTER", "RESO", "TIME", "FEEDBK"}, *const N2[4] = {"MIX", "TONE", "ROOM", "TEMPO"};
+    char v[4][12], b[24];
+    float f[4];
+    uint8_t bp[4] = {0, 0, 0, 0};
+    int x, px = -1, py = 0, n;
+    float c = NP.filter, hz = c > 0.0f ? 20.0f * pl_exp2f(c * 9.5f) : 20.0f * pl_exp2f((1.0f + c) * 9.9f);
+    float rs = NP.reso * pl_minf(1.0f, pl_absf(c) * 8.0f), kd = 2.0f - 1.93f * rs;
+    top_line("NUAGE  FX");
+    tempo_text(b, sizeof b);
+    g_text(b, 6, Y_WAVE + 4, C_INK);
+    g_text(c == 0.0f ? "OPEN" : c < 0.0f ? "LOW-PASS" : "HIGH-PASS", 6, Y_WAVE + 16, C_INK);
+    /* |H| of the filter, 20 Hz .. 20 kHz, 0 dB at the middle line */
+    for (x = 0; x < NU_WAVE_W; x += 2) {
+        float fq = 20.0f * pl_exp2f((float)x / (float)NU_WAVE_W * 9.97f), w = fq / hz, m, db;
+        float re = 1.0f - w * w, im = kd * w;
+        m = c == 0.0f ? 1.0f : (c < 0.0f ? 1.0f : w * w) / pl_maxf(0.0001f, pl_powf(re * re + im * im, 0.5f));
+        db = 20.0f * pl_log2f(pl_maxf(m, 0.0001f)) * 0.30103f;
+        n = Y_WAVE + 52 - (int)(db * 1.6f);
+        n = pl_clampi(n, Y_WAVE + 2, Y_WAVE + H_WAVE - 2);
+        if (px >= 0) g_line(px, py, 4 + x, n, C_INK);
+        overlay(4 + x, n, 2, Y_WAVE + H_WAVE - 2 - n);
+        px = 4 + x; py = n;
+    }
+    /* the echoes: a tick each, left above, right below, as loud as the feedback leaves them */
+    {
+        char d[20];
+        float sec = 0.0f, a = NP.dmix > 0.0f ? 1.0f : 0.0f;
+        int e, xx;
+        const char *nm = nu_delay_name(d, sizeof d);
+        {   /* the time in seconds, from its name's place in the list (as the engine counts it) */
+            int k = pl_clampi((int)(NP.dtime * 13.0f + 0.5f), 0, 13);
+            static const float MS[14] = {5, 10, 20, 40, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+            static const float BT[14] = {0, 0, 0, 0, 0, 0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0.375f, 0.5f, 2.0f / 3.0f, 0.75f, 1.0f};
+            sec = MS[k] > 0.0f ? MS[k] * 0.001f : BT[k] * 60.0f / nu_clock_bpm();
+            if (sec > 0.37f) sec = 0.37f;
+        }
+        g_rect(4, Y_LANE + 2, NU_WAVE_W, 36, C_INK);
+        g_fill(4, Y_LANE + 20, NU_WAVE_W, 1, C_INK);
+        for (e = 1; e < 40 && a > 0.03f; e++) {
+            xx = 4 + (int)(sec * (float)e / 2.0f * (float)NU_WAVE_W);
+            if (xx >= 4 + NU_WAVE_W) break;
+            if (e & 1) g_fill(xx, Y_LANE + 20 - (int)(12.0f * a) - 1, 3, (int)(12.0f * a) + 1, C_INK);
+            else g_fill(xx, Y_LANE + 21, 3, (int)(12.0f * a) + 1, C_INK);
+            a *= NP.dfb;
+        }
+        g_text_r(NP.dmix > 0.0f ? nm : "DELAY MIX 0", GW - 6, Y_WAVE + 4, C_INK);
+        if (NP.dmix > 0.0f) g_text_r("DELAY", GW - 6, Y_WAVE + 16, C_INK);
+    }
+    if (!edit2) {
+        f[0] = (NP.filter + 1.0f) * 0.5f; bp[0] = 1; f[1] = NP.reso; f[2] = NP.dtime; f[3] = NP.dfb;
+        g_fmt(v[0], 12, "%+d", (int)(NP.filter * 100.0f)); g_fmt(v[1], 12, "%d", (int)(NP.reso * 100.0f + 0.5f));
+        { char d[20]; int k; nu_delay_name(d, sizeof d); for (k = 0; d[k] && d[k] != '>' && k < 11; k++) v[2][k] = d[k]; v[2][k] = 0; }
+        g_fmt(v[3], 12, "%d", (int)(NP.dfb * 100.0f + 0.5f));
+    } else {
+        f[0] = NP.dmix; f[1] = NP.dtone; f[2] = NP.room; f[3] = (NP.bpm - 40.0f) / 200.0f;
+        g_fmt(v[0], 12, "%d", (int)(NP.dmix * 100.0f + 0.5f)); g_fmt(v[1], 12, "%d", (int)(NP.dtone * 100.0f + 0.5f));
+        g_fmt(v[2], 12, "%d", (int)(NP.room * 100.0f + 0.5f)); g_fmt(v[3], 12, "%d", (int)(NP.bpm + 0.5f));
+    }
+    knob_panel(edit2 ? "DELAY  ROOM  TEMPO" : "FILTER  DELAY", edit2 ? N2 : N1, v, f, bp,
+               nu_clock_ext() ? "the tempo: the MIDI clock's" : "GLO: Bluetooth   HOME: the cloud");
+}
+
+/* LFO: both, as they moved lately (the selected one bold), what each moves */
+static const char *const LD_NAMES[LD_N] = {"OFF", "POS", "SIZE", "DENS", "PITCH", "SPRAY", "WIDTH", "LEVEL", "FILTER", "RESO", "TIME", "FEEDBK", "ROOM"};
+static const char *const LS_NAMES[NLS_N] = {"SINE", "TRI", "SAW", "RAMP", "SQUARE", "S&H", "DRIFT"};
+static int8_t lfo_hist[NU_LFOS][NU_WAVE_W / 2];
+static uint8_t lfo_hw;
+static void draw_lfo(void)
+{
+    static const char *const N1[4] = {"RATE", "SHAPE", "DEPTH", "DEST"}, *const N2[4] = {"SYNC", "", "", "STREAM"};
+    char v[4][12], b[32], rb[16];
+    float f[4];
+    uint8_t bp[4] = {0, 0, 0, 0};
+    int i, x, k;
+    const nu_lfo_t *o = &NP.lfo[lfo_sel];
+    top_line("NUAGE  LFO");
+    for (k = 0; k < NU_LFOS; k++) lfo_hist[k][lfo_hw] = (int8_t)(nu_lfo_value(k) * 40.0f);
+    lfo_hw = (uint8_t)((lfo_hw + 1u) % (NU_WAVE_W / 2));
+    g_fill(4, Y_WAVE + H_WAVE / 2, NU_WAVE_W, 1, C_INK);
+    for (k = 0; k < NU_LFOS; k++) {
+        int py = 0;
+        for (x = 0; x < NU_WAVE_W / 2; x++) {
+            int y = Y_WAVE + H_WAVE / 2 - lfo_hist[k][(lfo_hw + x) % (NU_WAVE_W / 2)];
+            if (k == lfo_sel) { if (x) g_line(4 + 2 * (x - 1), py, 4 + 2 * x, y, C_INK); if (x) g_line(4 + 2 * (x - 1), py + 1, 4 + 2 * x, y + 1, C_INK); }
+            else if (!(x & 1)) overlay(4 + 2 * x, y - 1, 2, 3);
+            py = y;
+        }
+    }
+    for (k = 0; k < NU_LFOS; k++) {
+        const nu_lfo_t *q = &NP.lfo[k];
+        int y = Y_LANE + 4 + k * 18;
+        if (k == lfo_sel) overlay(0, y - 2, GW, 16);
+        if (q->target >= NU_STREAMS) g_fmt(rb, sizeof rb, "ALL");
+        else g_fmt(rb, sizeof rb, "S%d", q->target + 1);
+        g_fmt(b, sizeof b, "%d %s > %s %s", k + 1, LS_NAMES[q->shape], LD_NAMES[q->dest], q->dest && q->dest < LD_FILTER ? rb : "");
+        g_text(b, 6, y + 2, C_INK);
+        g_text_r(nu_lfo_rate_name(q, rb, sizeof rb), GW - 6, y + 2, C_INK);
+    }
+    for (i = 0; i < 4; i++) v[i][0] = 0, f[i] = 0.0f;
+    if (!edit2) {
+        f[0] = o->rate; f[1] = (float)o->shape / (float)(NLS_N - 1); f[2] = (o->depth + 1.0f) * 0.5f; bp[2] = 1; f[3] = (float)o->dest / (float)(LD_N - 1);
+        g_fmt(v[0], 12, "%s", nu_lfo_rate_name(o, rb, sizeof rb)); g_fmt(v[1], 12, "%s", LS_NAMES[o->shape]);
+        g_fmt(v[2], 12, "%+d", (int)(o->depth * 100.0f)); g_fmt(v[3], 12, "%s", LD_NAMES[o->dest]);
+    } else {
+        f[0] = o->sync ? 1.0f : 0.0f; f[3] = (float)o->target / (float)NU_STREAMS;
+        g_fmt(v[0], 12, "%s", o->sync ? "ON" : "OFF");
+        if (o->target >= NU_STREAMS) g_fmt(v[3], 12, "ALL"); else g_fmt(v[3], 12, "S%d", o->target + 1);
+    }
+    g_fmt(b, sizeof b, "LFO %d%s", lfo_sel + 1, o->sync ? "  SYNC" : "");
+    knob_panel(b, edit2 ? N2 : N1, v, f, bp, "SELECT: LFO 1/2   SEQ: on the beat");
+}
+
+/* KEYS: the four clouds the keys can hold, how loud each is now, at which note */
+static void draw_keys(void)
+{
+    static const char *const N1[4] = {"ATTACK", "RELEASE", "MODE", "HOLD"}, *const MODES[3] = {"TRANSP", "MONO", "POLY"};
+    char v[4][12], b[24];
+    float f[4], sa = 0.001f * pl_powf(4000.0f, NP.attack), sr = 0.01f * pl_powf(800.0f, NP.release);
+    uint8_t bp[4] = {0, 0, 0, 0};
+    int i;
+    top_line("NUAGE  KEYS");
+    for (i = 0; i < NU_VOICES; i++) {
+        int x = 10 + i * 58, h = nu_voice_level(i) * (H_WAVE - 30) / 100, on = NV.gate[i] && NP.running;
+        if (NP.keys != K_POLY && i) { g_dither(x, Y_WAVE + 6, 44, H_WAVE - 30); continue; }
+        g_rect(x, Y_WAVE + 6, 44, H_WAVE - 30, C_INK);
+        overlay(x + 1, Y_WAVE + 6 + (H_WAVE - 30) - h, 42, h);
+        if (on) g_fill(x, Y_WAVE + H_WAVE - 22, 44, 3, C_INK);
+        note_name(NV.note[i] + 0, b, sizeof b);
+        g_caps(b, x + 2, Y_WAVE + H_WAVE - 16, 2, C_INK);
+    }
+    g_caps(MODES[NP.keys], 6, Y_LANE + 6, 3, C_INK);
+    g_fmt(b, sizeof b, "%s OCT %+d", NP.hold ? "HOLD" : "", oct);
+    g_text_r(b, GW - 6, Y_LANE + 14, C_INK);
+    f[0] = NP.attack; f[1] = NP.release; f[2] = (float)NP.keys / 2.0f; f[3] = NP.hold ? 1.0f : 0.0f;
+    if (sa < 1.0f) g_fmt(v[0], 12, "%dMS", (int)(sa * 1000.0f + 0.5f)); else g_fmt(v[0], 12, "%d.%dS", (int)sa, (int)(sa * 10.0f) % 10);
+    if (sr < 1.0f) g_fmt(v[1], 12, "%dMS", (int)(sr * 1000.0f + 0.5f)); else g_fmt(v[1], 12, "%d.%dS", (int)sr, (int)(sr * 10.0f) % 10);
+    g_fmt(v[2], 12, "%s", MODES[NP.keys]); g_fmt(v[3], 12, "%s", NP.hold ? "ON" : "OFF");
+    knob_panel("THE KEYS", N1, v, f, bp, "ARP: the mode   ENV: the cloud");
+}
+
 static void draw_bt(void)
 {
     char name[18], b[32];
@@ -415,15 +721,15 @@ static void leds(void)
     pl_leds[B_REC] = nu_capture_state() == CAP_REC ? LED_ON : nu_capture_state() == CAP_ARMED ? LED_BREATH : LED_GLOW;
     pl_leds[B_FX] = NP.freeze ? LED_ON : LED_GLOW;
     pl_leds[B_SCL] = NP.st[sel].on ? LED_ON : LED_GLOW;
-    pl_leds[B_ENV] = NP.st[sel].rev > 0.0f ? LED_ON : LED_GLOW;
-    pl_leds[B_LFO] = NP.st[sel].drift > 0.0f ? LED_ON : LED_GLOW;
-    pl_leds[B_ARP] = NP.gate ? LED_ON : LED_GLOW;
-    pl_leds[B_GLO] = page == P_BT ? LED_ON : LED_GLOW;
+    pl_leds[B_ENV] = page == P_KEYS ? LED_ON : LED_GLOW;
+    pl_leds[B_LFO] = page == P_LFO ? LED_ON : (NP.lfo[0].dest || NP.lfo[1].dest) ? LED_MID : LED_GLOW;
+    pl_leds[B_ARP] = NP.keys == K_POLY ? LED_BREATH : NP.keys == K_MONO ? LED_ON : LED_GLOW;
+    pl_leds[B_GLO] = page == P_BT || page == P_FX ? LED_ON : LED_GLOW;
     pl_leds[B_HOME] = page == P_CLOUD ? LED_ON : LED_GLOW;
-    pl_leds[B_SEQ] = LED_GLOW;
+    pl_leds[B_SEQ] = (page == P_LFO ? NP.lfo[lfo_sel].sync : NP.sync[sel]) ? LED_ON : LED_GLOW;
     pl_leds[B_SAVE] = save_pending ? LED_ON : LED_GLOW;
     pl_leds[B_EDIT] = edit2 ? LED_ON : LED_GLOW;
-    for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = (prev_keys & (1u << i)) ? LED_ON : (i == 7 ? LED_MID : LED_OFF);
+    for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = (prev_keys & (1u << i)) || (NP.hold && held_find(i) >= 0) ? LED_ON : (i == 7 ? LED_MID : LED_OFF);
 }
 
 void pl_app_frame(const pl_input_t *in, uint32_t ms)
@@ -442,6 +748,9 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     g_clear(C_PAPER);
     if (page == P_CLOUD) draw_cloud();
     else if (page == P_CATCH) draw_catch();
+    else if (page == P_FX) draw_fx();
+    else if (page == P_LFO) draw_lfo();
+    else if (page == P_KEYS) draw_keys();
     else draw_bt();
     if (now < toast_until) {
         int w = g_text_w(toast_s) + 16;

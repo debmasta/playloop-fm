@@ -54,6 +54,14 @@ static void wav_write(const char *fn)
     fwrite(&sr, 4, 1, f); fwrite(&br, 4, 1, f); s = 4; fwrite(&s, 2, 1, f); s = 16; fwrite(&s, 2, 1, f);
     fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f); fwrite(wav, 2, (size_t)wn * 2, f); fclose(f);
 }
+static int nan_seen;
+static void stats(const char *what)
+{
+    double e = 0; int i, pk = 0;
+    for (i = 0; i < wn * 2; i++) { int a = abs(wav[i]); e += (double)wav[i] * wav[i]; if (a > pk) pk = a; }
+    printf("%-22s rms %5.3f peak %5.3f grains %d load-free%s\n", what, wn ? sqrt(e / (wn * 2)) / 32000.0 : 0, pk / 32000.0, nu_grains_active(), nan_seen ? "  NAN!" : "");
+}
+static void wav_part(const char *fn, const char *what) { wav_write(fn); stats(what); wn = 0; }
 
 static pl_input_t in; static uint32_t ms; static int feed_tone; static double tph;
 static void run(int msec)
@@ -68,6 +76,7 @@ static void run(int msec)
         }
         nu_app_input(il, ir, 128);
         pl_app_audio(l, r, 128);
+        for (i = 0; i < 128; i++) if (l[i] != l[i] || r[i] != r[i]) nan_seen = 1;
         for (i = 0; i < 128 && wn < 44118 * 60; i++) { wav[2 * wn] = (short)(l[i] * 32000); wav[2 * wn + 1] = (short)(r[i] * 32000); wn++; }
         if (b % 6 == 0) { ms += 17; pl_app_frame(&in, ms); memset(in.enc, 0, sizeof in.enc); in.buttons &= 0; }
     }
@@ -86,10 +95,46 @@ int main(void)
     feed_tone = 1; run(2500); shot("rec.ppm");
     feed_tone = 0; press(B_REC); run(200);
     run(4000); shot("cloud_caught.ppm");
+    press(B_GLO); run(100); shot("fx.ppm");
     press(B_GLO); run(100); shot("bt.ppm");
     press(B_GLO); press(B_HOME); in.enc[E_K4] = 5; run(50); press(B_SAVE); run(300);
-    { uint32_t l0 = SND.len; int p0 = NP.st[0].pitch; pl_app_init(44117.647f, ms); run(200); printf("reload len %u (was %u) pitch %d (was %d)\n", SND.len, l0, NP.st[0].pitch, p0); }
-    wav_write("nuage.wav");
-    printf("len %u rate %u gain %.2f\n", SND.len, SND.rate, SND.gain);
+    { uint32_t l0 = SND.len; int p0 = NP.st[1].pitch; pl_app_init(44117.647f, ms); run(200); printf("reload len %u (was %u) pitch %d (was %d)\n", SND.len, l0, NP.st[1].pitch, p0); }
+    /* a save from 0.1: its settings stop at the freeze */
+    {
+        uint32_t old = (uint32_t)(uintptr_t)&((nu_params_t *)0)->filter, l0 = SND.len;
+        memcpy(fakeflash + 24, &old, 4);
+        memset(fakeflash + 28 + old, 0xFF, sizeof(nu_params_t) - old);
+        NP.st[2].pitch = 5;
+        pl_app_init(44117.647f, ms); run(100);
+        printf("0.1 save: len %u (was %u) np %u, filter %.2f bpm %.0f keys %d st1 pitch %d\n", SND.len, l0, old, NP.filter, NP.bpm, NP.keys, NP.st[1].pitch);
+    }
+    wn = 0; nan_seen = 0;
+    NP.st[0].level = NP.st[1].level = 0.8f; NP.st[2].level = NP.st[3].level = 0.0f;
+    run(3000); wav_part("t_base.wav", "base");
+    /* the filter: low-pass, resonant, an LFO sweeping it */
+    NP.filter = -0.5f; NP.reso = 0.75f; NP.lfo[0].dest = LD_FILTER; NP.lfo[0].depth = 0.5f; NP.lfo[0].rate = 0.45f; NP.lfo[0].shape = NLS_SINE;
+    run(4000); press(B_LFO); run(500); shot("lfo.ppm"); wav_part("t_filter.wav", "filter lfo");
+    NP.lfo[0].dest = LD_OFF; press(B_GLO); run(300); shot("fx_lp.ppm");
+    NP.filter = 0.6f; run(2000); shot("fx_hp.ppm"); wav_part("t_hp.wav", "high-pass"); press(B_HOME);
+    NP.filter = 0.0f; NP.reso = 0.2f;
+    /* the beat: stream 1 on 1/16, a 1/8D ping-pong */
+    press(B_HOME); press(B_SEQ); in.enc[E_K3] = 3; run(50);
+    NP.dtime = 12.0f / 13.0f; NP.dfb = 0.6f; NP.dmix = 0.6f; NP.bpm = 100.0f;
+    run(4000); press(B_GLO); run(300); shot("fx2.ppm"); in.buttons = 1u << B_EDIT; pl_app_frame(&in, ms += 17); shot("fx_edit.ppm"); in.buttons = 0;
+    press(B_HOME); run(50); shot("cloud_sync.ppm"); wav_part("t_sync_delay.wav", "sync + delay");
+    NP.dtime = 0.0f; NP.dfb = 0.9f; run(1500); wav_part("t_comb.wav", "5 ms comb, fb 90");
+    NP.dmix = 0.0f; NP.sync[0] = 0;
+    /* POLY: C E G held, then let go */
+    NP.keys = K_POLY; NP.attack = 0.5f; NP.release = 0.6f;
+    in.keys = (1u << 7); run(300); in.keys |= 1u << 11; run(300); in.keys |= 1u << 14; run(1500);
+    press(B_ENV); run(100); shot("keys.ppm");
+    in.keys = 0; run(2500); shot("keys_off.ppm"); wav_part("t_poly.wav", "poly C E G, release");
+    /* MIDI notes in, a MIDI clock at 90 */
+    nu_app_note(0x90, 57, 100); run(800);
+    { int i; uint32_t t0 = nu_engine_now(); nu_clock_in(0xFA, t0);
+      for (i = 1; i < 200; i++) { uint32_t at = t0 + (uint32_t)(i * 44117.647 * 60.0 / 90.0 / 24.0); while (nu_engine_now() < at) run(1); nu_clock_in(0xF8, at); } }
+    printf("clock: ext %d bpm %.1f beat %.2f (want ~%.2f)\n", nu_clock_ext(), nu_clock_bpm(), nu_clock_beat(), 199.0 / 24.0);
+    nu_app_note(0x80, 57, 0); run(1500); wav_part("t_midi.wav", "midi note A3");
+    printf("nan %d\n", nan_seen);
     return 0;
 }

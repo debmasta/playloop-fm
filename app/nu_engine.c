@@ -4,8 +4,10 @@
 #include "nu.h"
 #include "pl_math.h"
 #include "pl_port.h"
+#include "pl_gfx.h"
 
 nu_params_t NP;
+nu_voices_t NV;
 nu_sound_t SND;
 uint8_t nu_wave_lo[NU_WAVE_W], nu_wave_hi[NU_WAVE_W];
 volatile uint8_t nu_wave_dirty;
@@ -23,18 +25,18 @@ typedef struct {
     float p, inc;                        /* where it reads (samples of the sound), how fast (negative: backwards) */
     float ph, phinc;                     /* its envelope, 0..1 */
     float gl, gr;
-    uint8_t on, s;
+    uint8_t on, s, v;                    /* its stream, its voice (the key it plays for) */
 } grain_t;
 static grain_t G[NU_GRAINS];
 
 typedef struct {
     float head;                          /* 0..1, where it reads now (pos + scan + drift) */
-    float wait;                          /* samples to the next grain */
+    float wait[NU_VOICES];               /* samples to the next grain, for each key's cloud */
     float drift_v, drift_t, drift_x;     /* the wander: where it heads, its smoothed value */
     float last_pos;
 } stream_rt_t;
 static stream_rt_t SR_[NU_STREAMS];
-static float gate_amp;
+static float venv[NU_VOICES];           /* the keys' envelopes */
 
 /* ---------------------------------------------------------------- mu-law (G.711) */
 static uint8_t ulaw_enc(float x)
@@ -159,18 +161,32 @@ void nu_engine_init(float sr)
     NP.master = 0.7f;
     NP.monitor = 1.0f;
     NP.running = 1;
+    NP.filter = 0.0f; NP.reso = 0.2f;
+    NP.dtime = 0.75f; NP.dfb = 0.35f; NP.dmix = 0.0f; NP.dtone = 0.6f;
+    NP.bpm = 120.0f;
+    NP.attack = 0.27f; NP.release = 0.55f;   /* (~10 ms, ~0.4 s: as 0.1 had them) */
+    NP.keys = K_TRANSPOSE;
+    for (i = 0; i < NU_LFOS; i++) {
+        NP.lfo[i].rate = i ? 0.55f : 0.3f; NP.lfo[i].depth = 0.3f;
+        NP.lfo[i].shape = i ? NLS_DRIFT : NLS_SINE; NP.lfo[i].dest = LD_OFF; NP.lfo[i].target = 4;
+    }
+    NV.gate[0] = 1;
     SND.rate = 32000;
     SND.q = Q_LO;
     SND.gain = 1.0f;
 }
 
+/* a stream as this block plays it: its knobs and the LFOs on them */
+typedef struct {
+    float spray, size, dens, pitch_f, pan, level, rev, pos_off;
+    float sync_div;                      /* samples between two grains on the beat (0: free) */
+} eff_t;
+
 static float size_s(float u) { return 0.008f * pl_powf(125.0f, u); }   /* 8 ms .. 1 s */
 static float dens_hz(float u) { return 0.5f * pl_powf(160.0f, u); }    /* 0.5 .. 80 a second */
 
-static void grain_spawn(int s, uint32_t len)
+static void grain_spawn(const eff_t *p, int s, int v, float head, uint32_t len, float norm)
 {
-    const nu_stream_t *p = &NP.st[s];
-    stream_rt_t *r = &SR_[s];
     grain_t *g = 0;
     int i;
     float semis, rate, start, pn, dur;
@@ -178,9 +194,9 @@ static void grain_spawn(int s, uint32_t len)
     if (!g) return;                                  /* all busy: skip this one */
     dur = size_s(p->size) * SR;
     if (dur < 32.0f) dur = 32.0f;
-    semis = (float)(p->pitch + NP.transpose) + (pl_rng_unit(&rng) - 0.5f) * p->spray * 0.6f;   /* (a little detune with the spray) */
+    semis = p->pitch_f + (float)NV.note[v] + (pl_rng_unit(&rng) - 0.5f) * p->spray * 0.6f;   /* (a little detune with the spray) */
     rate = (float)SND.rate / SR * pl_exp2f(semis / 12.0f);
-    start = r->head + (pl_rng_unit(&rng) - 0.5f) * p->spray;
+    start = head + (pl_rng_unit(&rng) - 0.5f) * p->spray;
     start = pl_wrap01(start) * (float)len;
     g->inc = pl_rng_unit(&rng) < p->rev ? -rate : rate;
     g->p = start;
@@ -188,11 +204,13 @@ static void grain_spawn(int s, uint32_t len)
     g->phinc = 1.0f / dur;
     pn = 0.5f + (pl_rng_unit(&rng) - 0.5f) * p->pan;    /* 0 left .. 1 right */
     {
-        float over = dens_hz(p->dens) * size_s(p->size), a = p->level / (over > 1.0f ? pl_powf(over, 0.5f) : 1.0f);
+        float over = (p->sync_div > 0.0f ? SR / p->sync_div : dens_hz(p->dens)) * size_s(p->size);
+        float a = p->level * norm / (over > 1.0f ? pl_powf(over, 0.5f) : 1.0f);
         g->gl = a * pl_fsin01((1.0f - pn) * 0.25f);
         g->gr = a * pl_fsin01(pn * 0.25f);
     }
     g->s = (uint8_t)s;
+    g->v = (uint8_t)v;
     g->on = 1;
 }
 
@@ -201,24 +219,213 @@ void nu_engine_input(const float *l, const float *r, int n);
 static float mon_l[256], mon_r[256];
 static int mon_n;
 
+/* ---------------------------------------------------------------- the clock */
+/* the beat runs on its own at NP.bpm; a MIDI clock (USB, the jack, Bluetooth) takes it over: its tempo from the
+ * pulses' spacing, its place pulled gently onto theirs, a START sets it to zero. */
+#define CLK_Q 32
+static volatile uint32_t clk_q_at[CLK_Q];
+static volatile uint8_t clk_q_st[CLK_Q];
+static volatile uint32_t clk_w, clk_r;
+static double beat;                      /* quarter notes since the start */
+static float clk_spp;                    /* samples a pulse (24 a beat), measured */
+static uint32_t clk_last_at, clk_until, clk_pulses;
+static uint8_t clk_started;
+
+void nu_clock_in(uint8_t st, uint32_t at)
+{
+    uint32_t w = clk_w;
+    if (w - clk_r >= CLK_Q) return;
+    clk_q_at[w % CLK_Q] = at;
+    clk_q_st[w % CLK_Q] = st;
+    clk_w = w + 1u;
+}
+int nu_clock_ext(void) { return (int32_t)(clk_until - now_samples) > 0; }
+static float spb_now(void) { return nu_clock_ext() && clk_spp > 0.0f ? clk_spp * 24.0f : SR * 60.0f / pl_clampf(NP.bpm, 40.0f, 240.0f); }
+float nu_clock_bpm(void) { return SR * 60.0f / spb_now(); }
+float nu_clock_beat(void) { return (float)beat; }
+
+static void clock_events(void)
+{
+    while (clk_r != clk_w) {
+        uint32_t at = clk_q_at[clk_r % CLK_Q];
+        uint8_t st = clk_q_st[clk_r % CLK_Q];
+        clk_r++;
+        if (st == 0xFA) {                                /* START: the beat is 0 there */
+            clk_pulses = 0; clk_started = 1;
+            beat = (double)(int32_t)(now_samples - at) / (double)spb_now();
+        } else if (st == 0xF8) {
+            uint32_t d = at - clk_last_at;
+            if (d > 0u && (float)d < SR * 0.1f) clk_spp = clk_spp > 0.0f && nu_clock_ext() ? clk_spp + ((float)d - clk_spp) * 0.08f : (float)d;
+            clk_last_at = at;
+            clk_until = now_samples + (uint32_t)(SR * 0.5f);
+            clk_pulses++;
+            if (clk_started) {                           /* where the pulses say we are, against where we are */
+                double want = (double)clk_pulses / 24.0;
+                double here = beat - (double)(int32_t)(now_samples - at) / (double)spb_now();
+                double e = want - here;
+                if (e > 0.25 || e < -0.25) beat += e; else beat += e * 0.06;
+            }
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- the divisions */
+static const float SYNC_BEATS[11] = {4.0f, 2.0f, 1.0f, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f, 1.0f / 12.0f, 0.0625f};
+static const char *const SYNC_NAMES[11] = {"1/1", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64"};
+static int sync_idx(float dens) { return pl_clampi((int)(dens * 10.0f + 0.5f), 0, 10); }
+const char *nu_sync_name(float dens) { return SYNC_NAMES[sync_idx(dens)]; }
+
+static const float LFO_BEATS[10] = {16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f, 0.125f};
+static const char *const LFO_NAMES[10] = {"4 BARS", "2 BARS", "1 BAR", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/32"};
+static int lfo_idx(float r) { return pl_clampi((int)(r * 9.0f + 0.5f), 0, 9); }
+static float lfo_hz(float r) { return 0.02f * pl_powf(1000.0f, r); }
+const char *nu_lfo_rate_name(const nu_lfo_t *o, char *b, int cap)
+{
+    float hz = lfo_hz(o->rate);
+    if (o->sync) return LFO_NAMES[lfo_idx(o->rate)];
+    if (hz < 1.0f) g_fmt(b, cap, "%d.%02d HZ", (int)hz, (int)(hz * 100.0f) % 100);
+    else g_fmt(b, cap, "%d.%d HZ", (int)hz, (int)(hz * 10.0f) % 10);
+    return b;
+}
+
+/* the delay's times: a few milliseconds (combs, flangers), then the beat's divisions */
+#define DL_N 8192                        /* a side, at half the rate: ~0.37 s */
+#define DT_N 14
+static const float DT_MS[DT_N] = {5, 10, 20, 40, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static const float DT_BEATS[DT_N] = {0, 0, 0, 0, 0, 0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0.375f, 0.5f, 2.0f / 3.0f, 0.75f, 1.0f};
+static const char *const DT_NAMES[DT_N] = {"5 MS", "10 MS", "20 MS", "40 MS", "80 MS", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4"};
+static float dl_max_s(void) { return (float)(DL_N - 4) * 2.0f / SR; }
+static float delay_secs(float t, int *clipped)
+{
+    int k = pl_clampi((int)(t * (float)(DT_N - 1) + 0.5f), 0, DT_N - 1);
+    float sec = DT_MS[k] > 0.0f ? DT_MS[k] * 0.001f : DT_BEATS[k] * spb_now() / SR;
+    *clipped = sec > dl_max_s();
+    return *clipped ? dl_max_s() : sec;
+}
+const char *nu_delay_name(char *b, int cap)
+{
+    int k = pl_clampi((int)(NP.dtime * (float)(DT_N - 1) + 0.5f), 0, DT_N - 1), c;
+    float sec = delay_secs(NP.dtime, &c);
+    if (c) g_fmt(b, cap, "%s>%dMS", DT_NAMES[k], (int)(sec * 1000.0f));
+    else g_fmt(b, cap, "%s", DT_NAMES[k]);
+    return b;
+}
+
+/* ---------------------------------------------------------------- the LFOs */
+typedef struct { float ph, v, sm, a, b; } lfo_rt_t;
+static lfo_rt_t LR[NU_LFOS];
+
+static void lfo_run(int n)
+{
+    int i;
+    for (i = 0; i < NU_LFOS; i++) {
+        const nu_lfo_t *o = &NP.lfo[i];
+        lfo_rt_t *q = &LR[i];
+        float ph, v;
+        int wrapped;
+        if (o->sync) ph = (float)(beat / (double)LFO_BEATS[lfo_idx(o->rate)] - pl_floorf((float)(beat / (double)LFO_BEATS[lfo_idx(o->rate)])));
+        else ph = pl_wrap01(q->ph + lfo_hz(o->rate) * (float)n / SR);
+        ph = pl_wrap01(ph);
+        wrapped = ph < q->ph;
+        q->ph = ph;
+        if (wrapped) { q->a = q->b; q->b = pl_rng_unit(&rng) * 2.0f - 1.0f; }
+        switch (o->shape) {
+        case NLS_TRI: v = 1.0f - 4.0f * pl_absf(ph - 0.5f); v = -v; break;
+        case NLS_SAW: v = 2.0f * ph - 1.0f; break;
+        case NLS_RAMP: v = 1.0f - 2.0f * ph; break;
+        case NLS_SQUARE: v = ph < 0.5f ? 1.0f : -1.0f; break;
+        case NLS_SH: v = q->b; break;
+        case NLS_DRIFT: { float t = 0.5f - 0.5f * pl_fsin01(pl_wrap01(ph * 0.5f + 0.25f)); v = q->a + (q->b - q->a) * t; } break;
+        default: v = pl_fsin01(ph); break;
+        }
+        q->sm += (v - q->sm) * 0.6f;                     /* (the steps: no clicks) */
+        q->v = q->sm;
+    }
+}
+float nu_lfo_value(int i) { return LR[i].v; }
+
+/* ---------------------------------------------------------------- the filter, the delay */
+typedef struct { float ic1, ic2; } svf_t;
+static svf_t FL, FR;
+static float filt_c;                     /* the knob's, smoothed */
+static int16_t dly_l[DL_N] PL_POOL, dly_r[DL_N] PL_POOL;
+static uint32_t dly_w;
+static float dly_d, dly_tl, dly_tr, dly_inl, dly_inr, dly_yl, dly_yr, dly_pl, dly_pr;
+static uint8_t dly_odd;
+
+static inline float dly_read(const int16_t *b, float pos)
+{
+    int32_t i = (int32_t)pos;
+    float f = pos - (float)i, a, c;
+    a = s16f(b[(uint32_t)i & (DL_N - 1)]);
+    c = s16f(b[(uint32_t)(i + 1) & (DL_N - 1)]);
+    return a + (c - a) * f;
+}
+
+/* ---------------------------------------------------------------- the render */
+static float env_coef(float secs, int n) { return 1.0f - pl_expf(-(float)n / (secs * SR)); }
+
 void nu_engine_render(float *l, float *r, int n)
 {
-    int i, k;
+    int i, k, v;
     uint32_t len = SND.len;
-    float room = NP.room, fb = 0.70f + 0.27f * room, damp = 0.25f, wet = room * 0.6f;
-    float gate_t = (NP.gate ? (NP.keys_down ? 1.0f : 0.0f) : 1.0f) * (NP.running ? 1.0f : 0.0f);
-    float att = 1.0f - pl_expf(-1.0f / (0.010f * SR)), rel = 1.0f - pl_expf(-1.0f / (0.40f * SR));
+    float room, fb, damp = 0.25f, wet;
     float mg = NP.master * NP.master * 1.8f * SND.gain;
+    float spb, b0, b1, mod[LD_N][NU_STREAMS + 1];
+    float e0[NU_VOICES], e1[NU_VOICES], nsound = 0.0f, norm;
+    float fc, rs, dtime_s, dfb, dmix, dtone;
+    eff_t E[NU_STREAMS];
     if (NP.shape != win_shape) win_build(NP.shape);
-    verb_damp_sm = damp;
     for (i = 0; i < n; i++) { l[i] = 0.0f; r[i] = 0.0f; }
+
+    /* the clock, the LFOs: what they add this block */
+    clock_events();
+    spb = spb_now();
+    b0 = (float)beat;
+    beat += (double)n / (double)spb;
+    b1 = (float)beat;
+    lfo_run(n);
+    pl_memset(mod, 0, sizeof mod);
+    for (k = 0; k < NU_LFOS; k++) {
+        const nu_lfo_t *o = &NP.lfo[k];
+        float x = LR[k].v * o->depth;
+        if (o->dest == LD_OFF || o->dest >= LD_N || o->depth == 0.0f) continue;
+        if (o->dest < LD_FILTER) {
+            if (o->target >= NU_STREAMS) { for (i = 0; i < NU_STREAMS; i++) mod[o->dest][i] += x; }
+            else mod[o->dest][o->target] += x;
+        } else mod[o->dest][NU_STREAMS] += x;
+    }
+
+    /* the keys' envelopes */
+    {
+        float ca = env_coef(0.001f * pl_powf(4000.0f, NP.attack) * 0.35f, n), cr = env_coef(0.01f * pl_powf(800.0f, NP.release) * 0.35f, n);
+        for (v = 0; v < NU_VOICES; v++) {
+            float t = NV.gate[v] && NP.running ? 1.0f : 0.0f;
+            e0[v] = venv[v];
+            venv[v] += (t - venv[v]) * (t > venv[v] ? ca : cr);
+            if (t == 0.0f && venv[v] < 0.0005f) venv[v] = 0.0f;
+            e1[v] = venv[v];
+            if (t > 0.0f || venv[v] > 0.0f) nsound += 1.0f;
+        }
+        norm = nsound > 1.0f ? 1.0f / pl_powf(nsound, 0.5f) : 1.0f;
+    }
 
     if (len > 64u && SND.gain > 0.0f) {
         /* the streams: their heads move, grains start */
         for (k = 0; k < NU_STREAMS; k++) {
             const nu_stream_t *p = &NP.st[k];
             stream_rt_t *q = &SR_[k];
+            eff_t *e = &E[k];
             float sc = NP.freeze ? 0.0f : p->scan * p->scan * p->scan * 0.25f;   /* sounds a second */
+            e->spray = pl_clampf(p->spray + mod[LD_SPRAY][k] * 0.5f, 0.0f, 1.0f);
+            e->size = pl_clampf(p->size + mod[LD_SIZE][k] * 0.5f, 0.0f, 1.0f);
+            e->dens = pl_clampf(p->dens + mod[LD_DENS][k] * 0.5f, 0.0f, 1.0f);
+            e->pitch_f = (float)p->pitch + mod[LD_PITCH][k] * 12.0f;
+            e->pan = pl_clampf(p->pan + mod[LD_WIDTH][k] * 0.5f, 0.0f, 1.0f);
+            e->level = pl_clampf(p->level * (1.0f + mod[LD_LEVEL][k]), 0.0f, 1.0f);
+            e->rev = p->rev;
+            e->pos_off = mod[LD_POS][k] * 0.5f;
+            e->sync_div = NP.sync[k] ? SYNC_BEATS[sync_idx(e->dens)] * spb : 0.0f;
             if (!NP.freeze && p->drift > 0.0f) {         /* the wander: a new aim now and then, followed slowly */
                 q->drift_t -= (float)n;
                 if (q->drift_t <= 0.0f) {
@@ -230,32 +437,43 @@ void nu_engine_render(float *l, float *r, int n)
             if (p->pos != q->last_pos) { q->head = p->pos; q->last_pos = p->pos; }   /* (the knob: the head jumps there) */
             else if (sc != 0.0f) q->head = pl_wrap01(q->head + sc * (float)n / SR);
             {
-                float h = pl_wrap01(q->head + q->drift_x);
-                if (!p->on || p->level <= 0.0f || (gate_t <= 0.0f && gate_amp < 0.001f)) continue;
-                q->wait -= (float)n;
-                while (q->wait <= 0.0f) {
-                    float hz = dens_hz(p->dens), jit = 0.5f + pl_rng_unit(&rng);
-                    float save = q->head;
-                    q->head = h;
-                    grain_spawn(k, len);
-                    q->head = save;
-                    q->wait += SR / hz * (p->spray > 0.0f ? jit : 1.0f);
+                float h = pl_wrap01(q->head + q->drift_x + e->pos_off);
+                if (!p->on || e->level <= 0.0f) continue;
+                for (v = 0; v < NU_VOICES; v++) {
+                    if (!(NV.gate[v] && NP.running) && e1[v] <= 0.0f) { q->wait[v] = 0.0f; continue; }
+                    if (NP.sync[k]) {                    /* on the beat: a grain at each of the division's steps */
+                        float d = SYNC_BEATS[sync_idx(e->dens)];
+                        int c = (int)pl_floorf(b1 / d) - (int)pl_floorf(b0 / d);
+                        if (b1 < b0) c = 0;
+                        if (c > 2) c = 2;
+                        while (c-- > 0) grain_spawn(e, k, v, h, len, norm);
+                        continue;
+                    }
+                    q->wait[v] -= (float)n;
+                    while (q->wait[v] <= 0.0f) {
+                        float hz = dens_hz(e->dens), jit = 0.5f + pl_rng_unit(&rng);
+                        grain_spawn(e, k, v, h, len, norm);
+                        q->wait[v] += SR / hz * (e->spray > 0.0f ? jit : 1.0f);
+                    }
                 }
             }
         }
         /* the grains */
         for (k = 0; k < NU_GRAINS; k++) {
             grain_t *g = &G[k];
-            float p, ph, inc, phinc, gl, gr, flen;
+            float p, ph, inc, phinc, gl, gr, flen, ea, ed;
             if (!g->on) continue;
+            ea = e0[g->v]; ed = (e1[g->v] - ea) / (float)n;
+            if (ea <= 0.0f && e1[g->v] <= 0.0f) { g->on = 0; continue; }   /* its key let go, its sound gone */
             p = g->p; ph = g->ph; inc = g->inc; phinc = g->phinc; gl = g->gl; gr = g->gr; flen = (float)len;
             for (i = 0; i < n; i++) {
-                float x = ph * 256.0f, w, v;
+                float x = ph * 256.0f, w, s;
                 int xi = (int)x;
-                w = win_tab[xi] + (win_tab[xi + 1] - win_tab[xi]) * (x - (float)xi);
-                v = snd_read(p, len) * w;
-                l[i] += v * gl;
-                r[i] += v * gr;
+                w = (win_tab[xi] + (win_tab[xi + 1] - win_tab[xi]) * (x - (float)xi)) * ea;
+                ea += ed;
+                s = snd_read(p, len) * w;
+                l[i] += s * gl;
+                r[i] += s * gr;
                 p += inc;
                 if (p >= flen) p -= flen;
                 else if (p < 0.0f) p += flen;
@@ -265,12 +483,69 @@ void nu_engine_render(float *l, float *r, int n)
             g->p = p; g->ph = ph;
         }
     }
-    /* the gate, the room, the monitor, the level */
+
+    /* the filter: one knob, low-pass to the left, high-pass to the right */
+    {
+        float c = pl_clampf(NP.filter + mod[LD_FILTER][NU_STREAMS], -1.0f, 1.0f), hz, g, kd, a1, a2, a3;
+        int hp;
+        filt_c += (c - filt_c) * 0.25f;
+        c = filt_c;
+        hp = c > 0.0f;
+        hz = hp ? 20.0f * pl_exp2f(c * 9.5f) : 20.0f * pl_exp2f((1.0f + c) * 9.9f);
+        if (hz > SR * 0.45f) hz = SR * 0.45f;
+        rs = pl_clampf(NP.reso + mod[LD_RESO][NU_STREAMS] * 0.5f, 0.0f, 1.0f) * pl_minf(1.0f, pl_absf(c) * 8.0f);
+        fc = hz;
+        if (pl_absf(c) > 0.004f) {
+            g = pl_tanf(PL_PI * fc / SR);
+            kd = 2.0f - 1.93f * rs;
+            a1 = 1.0f / (1.0f + g * (g + kd)); a2 = g * a1; a3 = g * a2;
+            for (i = 0; i < n; i++) {
+                float x0 = l[i], v3 = x0 - FL.ic2, v1 = a1 * FL.ic1 + a2 * v3, v2 = FL.ic2 + a2 * FL.ic1 + a3 * v3;
+                FL.ic1 = 2.0f * v1 - FL.ic1; FL.ic2 = 2.0f * v2 - FL.ic2;
+                l[i] = hp ? x0 - kd * v1 - v2 : v2;
+                x0 = r[i]; v3 = x0 - FR.ic2; v1 = a1 * FR.ic1 + a2 * v3; v2 = FR.ic2 + a2 * FR.ic1 + a3 * v3;
+                FR.ic1 = 2.0f * v1 - FR.ic1; FR.ic2 = 2.0f * v2 - FR.ic2;
+                r[i] = hp ? x0 - kd * v1 - v2 : v2;
+            }
+        } else { FL.ic1 = FL.ic2 = FR.ic1 = FR.ic2 = 0.0f; }
+    }
+
+    /* the level, the delay (ping-pong, at half the rate), the room, the monitor */
+    room = pl_clampf(NP.room + mod[LD_ROOM][NU_STREAMS] * 0.5f, 0.0f, 1.0f);
+    fb = 0.70f + 0.27f * room; wet = room * 0.6f;
+    verb_damp_sm = damp;
+    {
+        int clipped;
+        dtime_s = delay_secs(NP.dtime, &clipped) * pl_exp2f(mod[LD_TIME][NU_STREAMS]);
+        if (dtime_s > dl_max_s()) dtime_s = dl_max_s();
+        dfb = pl_clampf(NP.dfb + mod[LD_FEEDBACK][NU_STREAMS] * 0.5f, 0.0f, 1.0f) * 1.02f;
+        dmix = NP.dmix; dtone = 0.08f + 0.9f * NP.dtone * NP.dtone;
+    }
     for (i = 0; i < n; i++) {
-        float a, ol, or_, dl, dr;
-        gate_amp += (gate_t - gate_amp) * (gate_t > gate_amp ? att : rel);
-        a = gate_amp * mg;
-        dl = l[i] * a; dr = r[i] * a;
+        float ol, or_, dl, dr;
+        dl = l[i] * mg; dr = r[i] * mg;
+        if (dmix > 0.001f || dly_yl != 0.0f) {
+            float outl, outr;
+            if (dly_odd) {                               /* a half-rate step: read, write */
+                float target = dtime_s * SR * 0.5f, pos;
+                dly_d += (target - dly_d) * 0.0015f;     /* (a new time glides there: tape) */
+                pos = (float)dly_w - dly_d;
+                if (pos < 0.0f) pos += (float)DL_N;
+                dly_pl = dly_yl; dly_pr = dly_yr;
+                dly_yl = dly_read(dly_l, pos); dly_yr = dly_read(dly_r, pos);
+                dly_tl += (dly_yl - dly_tl) * dtone; dly_tr += (dly_yr - dly_tr) * dtone;
+                dly_l[dly_w] = f16(pl_ftanh(((dly_inl + dl + dly_inr + dr) * 0.25f) * dmix + dly_tr * dfb));
+                dly_r[dly_w] = f16(pl_ftanh(dly_tl * dfb));
+                dly_w = (dly_w + 1u) & (DL_N - 1);
+                outl = dly_tl; outr = dly_tr;
+                if (pl_absf(dly_tl) + pl_absf(dly_tr) < 1e-5f && dmix <= 0.001f) dly_yl = dly_tl = dly_tr = 0.0f;
+            } else {
+                dly_inl = dl; dly_inr = dr;
+                outl = dly_tl; outr = dly_tr;
+            }
+            dly_odd ^= 1;
+            dl += outl; dr += outr;
+        }
         if (i < mon_n) { dl += mon_l[i] * NP.monitor * 0.8f; dr += mon_r[i] * NP.monitor * 0.8f; }
         if (room > 0.001f) {
             room_run((dl + dr) * 0.12f, &ol, &or_, fb, verb_damp_sm);
@@ -279,9 +554,12 @@ void nu_engine_render(float *l, float *r, int n)
         l[i] = pl_ftanh(dl);
         r[i] = pl_ftanh(dr);
     }
+    (void)dly_pl; (void)dly_pr;
     mon_n = 0;
     now_samples += (uint32_t)n;
 }
+
+int nu_voice_level(int v) { return (int)(venv[v] * 100.0f + 0.5f); }
 
 /* ---------------------------------------------------------------- the capture */
 static volatile uint8_t cap_state, cap_q;
@@ -377,7 +655,7 @@ int nu_grain_dots(float *pos, uint8_t *stream, int cap)
     uint32_t len = SND.len;
     if (len < 2u) return 0;
     for (k = 0; k < NU_GRAINS && c < cap; k++)
-        if (G[k].on) { pos[c] = G[k].p / (float)len; stream[c] = G[k].s; c++; }
+        if (G[k].on && venv[G[k].v] > 0.02f) { pos[c] = G[k].p / (float)len; stream[c] = G[k].s; c++; }
     return c;
 }
 

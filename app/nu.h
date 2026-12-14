@@ -7,7 +7,9 @@
 #include <stdint.h>
 
 #define NU_STREAMS 4
-#define NU_GRAINS 28
+#define NU_GRAINS 32
+#define NU_VOICES 4                      /* the keys: up to four clouds at once (POLY) */
+#define NU_LFOS 2
 #define NU_BYTES (288u * 1024u)          /* the sound, in the pool: LO 8 bit at 32 kHz ~9.2 s, HI 16 bit at 44.1 ~3.3 s (it fits Felucca's store) */
 #define NU_WAVE_W 232                    /* the overview's columns */
 
@@ -28,6 +30,16 @@ typedef struct {
     uint8_t on;
 } nu_stream_t;
 
+enum { K_TRANSPOSE, K_MONO, K_POLY };
+enum { LD_OFF, LD_POS, LD_SIZE, LD_DENS, LD_PITCH, LD_SPRAY, LD_WIDTH, LD_LEVEL,       /* a stream's (or all four) */
+       LD_FILTER, LD_RESO, LD_TIME, LD_FEEDBACK, LD_ROOM, LD_N };                       /* the whole */
+enum { NLS_SINE, NLS_TRI, NLS_SAW, NLS_RAMP, NLS_SQUARE, NLS_SH, NLS_DRIFT, NLS_N };
+typedef struct {
+    float rate;                          /* 0..1: 0.02 .. 20 Hz, or along the divisions (sync) */
+    float depth;                         /* -1..1 */
+    uint8_t shape, dest, target, sync;   /* target: the stream 0..3, 4 all of them */
+} nu_lfo_t;
+
 typedef struct {
     nu_stream_t st[NU_STREAMS];
     float shape;                         /* 0 soft (Hann) .. 1 sharp (a click and a tail) */
@@ -39,7 +51,24 @@ typedef struct {
     uint8_t keys_down;
     uint8_t running;
     uint8_t freeze;                      /* the streams stop moving */
+    /* (from here on: 0.2. A save from before keeps the defaults for these) */
+    float filter;                        /* -1 low-pass closed .. 0 open .. +1 high-pass closed */
+    float reso;                          /* 0..1 */
+    float dtime, dfb, dmix, dtone;       /* the delay: its time (0..1 along the list), feedback, mix, tone (0 dark) */
+    float bpm;                           /* the inner tempo (an outer clock, when it comes, wins) */
+    float attack, release;               /* the keys' envelope, 0..1 */
+    uint8_t keys;                        /* K_TRANSPOSE, K_MONO, K_POLY */
+    uint8_t hold;                        /* the keys latch: a second press lets go */
+    uint8_t sync[NU_STREAMS];            /* the stream's grains on the beat: DENS is then a division */
+    nu_lfo_t lfo[NU_LFOS];
 } nu_params_t;
+
+/* the keys' clouds, as the main loop holds them (not saved) */
+typedef struct {
+    volatile int8_t note[NU_VOICES];     /* semitones off the sound's own pitch */
+    volatile uint8_t gate[NU_VOICES];
+} nu_voices_t;
+extern nu_voices_t NV;
 
 extern nu_params_t NP;                   /* the main loop writes, the audio reads */
 
@@ -70,6 +99,17 @@ float nu_in_level(void);                /* the cable's peak, recent (0..1) */
 int nu_grains_active(void);
 float nu_stream_head(int s);            /* where stream s reads now, 0..1 (for the screen) */
 int nu_grain_dots(float *pos, uint8_t *stream, int cap);   /* the live grains' places (the screen) */
+/* 0.2: the clock, the LFOs, the delay, as the screen shows them */
+void nu_clock_in(uint8_t status, uint32_t at);   /* main loop: MIDI clock / start / stop, when (samples) */
+float nu_clock_bpm(void);
+int nu_clock_ext(void);                 /* an outer clock is coming */
+float nu_clock_beat(void);
+float nu_lfo_value(int i);              /* -1..1, now */
+const char *nu_sync_name(float dens);   /* DENS as a division */
+const char *nu_lfo_rate_name(const nu_lfo_t *o, char *b, int cap);
+const char *nu_delay_name(char *b, int cap);
+int nu_voice_level(int v);
+void nu_app_note(uint8_t status, uint8_t note, uint8_t vel);   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
 void nu_wave_build(void);               /* main loop: the overview from the sound */
 void nu_demo_sound(void);
 uint8_t *nu_buf(void);                  /* the sound's bytes (the save) */

@@ -1,7 +1,8 @@
 # NUAGE FM-1
 
 A granular cloud for the **M-VAVE FM-1**. Play a sound into the FM-1 over the USB cable (from a computer or a
-phone), and four streams turn it into grains: position, size, density, pitch, spray, scan, width, a room.
+phone), and four streams turn it into grains: position, size, density, pitch, spray, scan, width; a resonant filter, a ping-pong delay, a room; two LFOs;
+the keys play it in transpose, mono or four-voice poly; grains on the beat of an inner tempo or a MIDI clock.
 Bluetooth audio out to headphones or a speaker.
 
 Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm) (Bluetooth audio fork), itself on
@@ -13,21 +14,33 @@ Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm
 |---|---|
 | HOME | the cloud |
 | REC | the catch page; REC again: arm (it starts with the sound), REC again: stop |
-| GLO | Bluetooth |
-| K1..K4 | the selected stream: POS SIZE DENS PITCH (EDIT held: SPRAY SCAN WIDTH LEVEL) |
-| SELECT | the stream (1..4) |
-| ALGO | the room |
-| PRESETS | the grains' shape (soft .. sharp) |
+| GLO | FX (filter, delay, tempo); again: Bluetooth |
+| LFO | the two LFOs |
+| ENV | the keys (envelope, mode, hold) |
+| K1..K4 | CLOUD: the selected stream's POS SIZE DENS PITCH (EDIT held: SPRAY SCAN WIDTH LEVEL) |
+| SELECT | the stream (1..4); on LFO: LFO 1 / 2 |
+| ALGO | the room (EDIT held, on CLOUD: the stream's wander) |
+| PRESETS | the grains' shape (EDIT held, on CLOUD: how often grains play backwards) |
+| SEQ | the stream on the beat: DENS becomes a division, 1/1 .. 1/64 (EDIT+SEQ: dice the stream); on LFO: sync |
 | PLAY | the cloud on / off |
 | SCL | the stream on / off |
 | FX | freeze (hold, or tap to latch) |
-| ENV | backwards: never, half, always |
-| LFO | the stream wanders |
-| SEQ | dice the stream |
-| ARP | the keys gate the cloud (else they transpose it) |
-| keys | the pitch while held (C4: as caught), OCT-/OCT+ the octave |
+| ARP | the keys' mode: transpose, mono, poly |
+| keys | the pitch (C4: as caught), OCT-/OCT+ the octave; MIDI notes in (USB, the jack) play too |
 
-On the catch page: K1 LO (8 bit 32 kHz, ~9.6 s) or HI (16 bit 44.1 kHz, ~3.5 s), K2 hear the cable.
+FX page: K1 FILTER (left of the middle a low-pass closes, right a high-pass), K2 RESO, K3 TIME (5..80 ms, then
+1/32 .. 1/4 of the tempo; ~0.37 s at most), K4 FEEDBACK. EDIT held: K1 MIX, K2 TONE, K3 ROOM, K4 TEMPO. A MIDI clock
+(USB, the jack, Bluetooth MIDI) leads the tempo while it comes; START sets the beat to its start.
+
+LFO page: K1 RATE (Hz, or a division on the beat), K2 SHAPE (sine, triangle, saw, ramp, square, S&H, drift), K3
+DEPTH (+/-), K4 DEST (POS SIZE DENS PITCH SPRAY WIDTH LEVEL of one stream or all, or FILTER RESO TIME FEEDBACK
+ROOM). EDIT held: K1 sync, K4 which stream.
+
+KEYS page: K1 ATTACK, K2 RELEASE, K3 MODE, K4 HOLD (the keys latch; a second press lets go).
+
+On the catch page: K1 LO (8 bit 32 kHz, ~9.2 s) or HI (16 bit 44.1 kHz, ~3.3 s), K2 hear the cable.
+
+A save from 0.1 loads into 0.2 (its sound and settings; the new ones start at their defaults).
 
 ## Build
 
