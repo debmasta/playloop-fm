@@ -41,6 +41,18 @@ static struct {
     uint16_t mtu;                                  /* the frame size agreed (N1) */
 } brf;
 
+static void brf_log(const char *w, uint32_t a, uint32_t b, uint32_t c)   /* (a line: the Bluetooth page's log) */
+{
+    con_puts(w);
+    con_puts(" ");
+    con_hex(a, 2);
+    con_puts(" ");
+    con_hex(b, 2);
+    con_puts(" ");
+    con_hex(c, 3);
+    con_puts("\r\n");
+}
+
 static void brf_reset(void)
 {
     if (brf.open)
@@ -79,6 +91,10 @@ static void brf_frame(uint32_t dlci, int answer, uint32_t ctl, const uint8_t *in
     for (i = 0; i < n; i++)
         f[k++] = info[i];
     f[k++] = brf_fcs(f, ctl == BRF_UIH ? 2u : hl);
+    if (dlci || ctl != BRF_UIH || n < 2u || info[0] != (BRF_MSC | 3u))
+        brf_log("RFC out", f[0], f[1], n);
+    else
+        brf_log("RFC out MSC", f[0], f[1], n);
     brf_out(f, k);
 }
 
@@ -164,6 +180,7 @@ static void brf_in(const uint8_t *p, uint32_t n)   /* an RFCOMM frame from the p
     if (!(p[2] & 1u)) {
         len |= (uint32_t)p[3] << 7, at = 4;
     }
+    brf_log(dlci == 0 && ctl == BRF_UIH && at < n ? "RFC in ctl" : "RFC in", p[0], p[1], dlci == 0 && ctl == BRF_UIH && at < n ? p[at] : len);
     if (ctl == BRF_SABM) {
         if (dlci == 0) {
             brf_reset();
@@ -207,6 +224,7 @@ static void brf_in(const uint8_t *p, uint32_t n)   /* an RFCOMM frame from the p
     if (len && at + len + 1u <= n) {
         if (brf.cfc && brf.rx_given)
             brf.rx_given--;
+        brf_log("RFC data", brf.tx_credits, brf.rx_given, len);
         bt_ser_rx(p + at, len);
         brf_credit_back();
     }
@@ -218,6 +236,8 @@ static uint32_t brf_send(const uint8_t *p, uint32_t n)
     uint32_t sent = 0;
     if (!brf.open)
         return 0;
+    if (brf.cfc && !brf.tx_credits)
+        brf_log("RFC no credit", brf.dlci, 0, n);
     while (sent < n) {
         uint32_t k = n - sent > brf.mtu ? brf.mtu : n - sent;
         if (brf.cfc && !brf.tx_credits)

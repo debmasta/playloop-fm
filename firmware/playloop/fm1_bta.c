@@ -35,7 +35,7 @@
 
 /* no console: the stack's prints kept in a little ring of their last lines (NUAGE: shown on the Bluetooth page,
  * EDIT held; "btpage: " and the like left out); its option parser's two helpers */
-#define CON_LINES 10u
+#define CON_LINES 12u
 #define CON_W 40u
 static char con_ring[CON_LINES][CON_W], con_cur[CON_W];
 static uint32_t con_n, con_w;

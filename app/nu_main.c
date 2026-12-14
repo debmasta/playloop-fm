@@ -800,7 +800,7 @@ static void draw_bt(void)
     g_caps(b, 6, 26, 2, C_INK);
     if (bt_log) {                                         /* the stack's last lines, the newest at the top */
         char l[44];
-        for (r = 0; r < 10 && plat_bta_log(r, l, sizeof l); r++) g_text(l, 2, 50 + r * 15, C_INK);
+        for (r = 0; r < 12 && plat_bta_log(r, l, sizeof l); r++) g_text(l, 2, 46 + r * 14, C_INK);
         g_text("K1 left: the list", 6, 220, C_INK);
         return;
     }
