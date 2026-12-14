@@ -23,6 +23,7 @@ static const uint16_t ba_cid[BA_NCH] = {0x0040u, 0x0041u, 0x0042u, 0x0043u, 0x00
                                                     * its SDP server, kept open on the update link (an ACL with no
                                                     * channel is let go by Android within seconds) */
 #define BL_PSM_RFCOMM 0x0003u
+static int bta_link_is_tel(void);                  /* (bt_audio.c: the link's device is a phone) */
 static uint8_t bta_upd;                            /* the next link is the update link: paired, encrypted, then idle, no
                                                     * audio (NUAGE: plat_bta_connect_upd); not reset with the link */
 #define BL_PSM_AVCTP 0x0017u
@@ -699,7 +700,7 @@ static void ba_poll(void)
             ba.fresh = 1;
             con_puts("btpage: bonded: the link key kept for the next connection\r\n");
         }
-        if (bta_upd) {                             /* the update link: nothing more of ours; the phone's RFCOMM awaited */
+        if (bta_upd || bta_link_is_tel()) {        /* the update link: nothing more of ours; the phone's RFCOMM awaited */
             con_puts("btpage: paired and encrypted: the update link, idle\r\n");
             ba.stage = BA_UPD;
             return;

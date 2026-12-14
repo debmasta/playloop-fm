@@ -426,7 +426,7 @@ static void gb_poll(void)
     if (gb_tries && bta_state() == BTA_S_STREAMING)
         gb_tries = 0;
     else if (gb_tries && bta_state() == BTA_S_FAILED && fm1_ms - gb_t >= GB_GAP_MS) {
-        if (gb_tries >= GB_TRIES || !bta.nmem) {
+        if (gb_tries >= GB_TRIES || !bta.nmem || bta_is_tel(bta.mem[0].name)) {
             gb_tries = 0;
             gb_say("no answer");
         } else {
@@ -456,7 +456,8 @@ void plat_bta_power(int on)
         gb_radio_up();
         if (bta.mode == BTA_OFF) {
             bta_start(BTA_MAN);
-            if (bta.nmem && bta_page(bta.mem[0].addr))   /* (the last device used: connected again, a few tries) */
+            bta_front_audio();
+            if (bta.nmem && !bta_is_tel(bta.mem[0].name) && bta_page(bta.mem[0].addr))   /* (the last device used: connected again, a few tries) */
                 gb_tries = 1, gb_t = fm1_ms;
         }
     } else if (bta.mode != BTA_OFF) {
@@ -491,11 +492,7 @@ int plat_bta_row(int r, char *name)             /* row r's name (17 bytes) -> 1 
         return 1;
     }
     if ((f = gb_found_of_row((uint32_t)r)) >= 0) {
-        if (!bta.d[f].audio) {                  /* (a phone: for the update link, PLAY) */
-            name[0] = 'T', name[1] = 'E', name[2] = 'L', name[3] = ' ';
-            str_cpy(name + 4, bta_dev_name((uint32_t)f), 13u);
-        } else
-            str_cpy(name, bta_dev_name((uint32_t)f), 17u);
+        str_cpy(name, bta_dev_name((uint32_t)f), 17u);   /* (a phone's: "TEL" and its name, bta_named) */
         return 2;
     }
     name[0] = 0;

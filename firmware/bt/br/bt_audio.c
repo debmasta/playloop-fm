@@ -37,13 +37,20 @@ static void bta_saw(const uint8_t a[6], uint32_t cod)   /* an FHS heard (bt_inq_
     d = &bta.d[bta.n++];
     ble_cpy(d->addr, a, 6);
     d->audio = (uint8_t)(((cod >> 8) & 0x1Fu) == 0x04u);   /* (major class 4: Audio / Video) */
-    d->name[0] = 0;
+    if (d->audio)
+        d->name[0] = 0;
+    else
+        str_cpy(d->name, "TEL", sizeof d->name);
 }
 static void bta_named(const uint8_t a[6], const char *nm)   /* its EIR's name (bt_inq_con.c) */
 {
     int i = bta_find(a);
-    if (i >= 0)
+    if (i >= 0 && bta.d[i].audio)
         str_cpy(bta.d[i].name, nm, sizeof bta.d[i].name);
+    else if (i >= 0) {                                   /* (a phone: TEL and its name) */
+        bta.d[i].name[0] = 'T', bta.d[i].name[1] = 'E', bta.d[i].name[2] = 'L', bta.d[i].name[3] = ' ';
+        str_cpy(bta.d[i].name + 4, nm, sizeof bta.d[i].name - 4u);
+    }
 }
 /* the furthest step of the link while it was up (bta_state), said when it ends by itself (bta_lost: the user,
  * 2026-10-20, "remained in connecting for a while and then disconnected. No error") */
@@ -93,6 +100,27 @@ static void bta_scan(int on)                            /* the devices list open
         bti_run_stop();
 }
 #include "bta_mem.c"                                   /* the remembered devices: the list, AUTO's round, the list's rows */
+static int bta_is_tel(const char *nm) { return nm[0] == 'T' && nm[1] == 'E' && nm[2] == 'L' && (nm[3] == ' ' || !nm[3]); }
+/* the link's device a phone (named TEL by bta_saw, remembered so): the update link, never audio (bt_acl.c) */
+static int bta_link_is_tel(void)
+{
+    struct bta_mem *m = bta_mem_of(bp.remote);
+    int i = bta_find(bp.remote);
+    return (m && bta_is_tel(m->name)) || (i >= 0 && !bta.d[i].audio);
+}
+/* audio's reconnect: the last device used, unless a phone; then the first remembered one that is not */
+static void bta_front_audio(void)
+{
+    uint32_t i;
+    if (!bta.nmem || !bta_is_tel(bta.mem[0].name))
+        return;
+    for (i = 1; i < bta.nmem; i++)
+        if (!bta_is_tel(bta.mem[i].name)) {
+            bta_front(i);
+            return;
+        }
+}
+
 static void bta_pick(uint32_t i)                        /* found device i paged: it becomes the last one */
 {
     if (i >= bta.n)
