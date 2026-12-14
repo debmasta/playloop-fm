@@ -24,7 +24,7 @@ Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm
 | SEQ | the stream on the beat: DENS becomes a division, 1/1 .. 1/64 (EDIT+SEQ: dice the stream); on LFO: sync |
 | PLAY | the cloud on / off |
 | SCL | the scale page; EDIT+SCL: the stream on / off |
-| FX | tapped: freeze (latched); held: the performance effects on the white keys (below) |
+| FX | tapped: freeze on (or, anything on: all off); held: frozen while held, and the performance effects on the white keys (below) |
 | ARP | the keys' mode: transpose, mono, poly |
 | keys | the pitch (C4: as caught), OCT-/OCT+ the octave; MIDI notes in (USB, the jack) play too |
 

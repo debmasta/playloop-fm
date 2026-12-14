@@ -326,7 +326,12 @@ static void controls(const pl_input_t *in)
     edit2 = held(in, B_EDIT);
     fx_held = held(in, B_FX);
     if (fx_held) {                                       /* FX held: K1 the effects' depth */
-        if (in->enc[E_K1]) nu_pfx_depth = pl_clampf(nu_pfx_depth + (float)in->enc[E_K1] * 0.02f, 0.0f, 1.0f);
+        if (in->enc[E_K1]) {
+            static char tb[20];
+            nu_pfx_depth = pl_clampf(nu_pfx_depth + (float)in->enc[E_K1] * 0.02f, 0.0f, 1.0f);
+            g_fmt(tb, sizeof tb, "FX depth %d", (int)(nu_pfx_depth * 100.0f + 0.5f));
+            toast(tb);
+        }
     } else
         for (k = 0; k < 4; k++) if (in->enc[E_K1 + k]) knob(k, in->enc[E_K1 + k]);
     if (pressed(in, B_PLAY)) NP.running = !NP.running;
@@ -362,8 +367,11 @@ static void controls(const pl_input_t *in)
         if (pressed(in, B_OCTDN)) oct = pl_clampi(oct - 1, -2, 2);
         if (pressed(in, B_OCTUP)) oct = pl_clampi(oct + 1, -2, 2);
         if (pressed(in, B_FX)) { fx_down_at = now; pf_used = 0; }
-        if (!held(in, B_FX) && (prev_buttons & (1u << B_FX))) {   /* FX tapped alone: the freeze latched */
-            if (!pf_used && now - fx_down_at < 250u) freeze_latched = !freeze_latched;
+        if (!held(in, B_FX) && (prev_buttons & (1u << B_FX))) {   /* FX tapped alone: freeze on; anything on: all off */
+            if (!pf_used && now - fx_down_at < 250u) {
+                if (freeze_latched || pf_latched) { freeze_latched = 0; pf_latched = 0; }
+                else freeze_latched = 1;
+            }
         }
     }
     /* the keys (C4, key 7: as caught); FX held, a white key: its effect, while held, a tap latches it */
@@ -388,7 +396,8 @@ static void controls(const pl_input_t *in)
         }
     }
     nu_pfx = pf_held | pf_latched;
-    NP.freeze = (uint8_t)(freeze_latched || (nu_pfx & (1u << PF_FREEZE)));
+    NP.freeze = (uint8_t)(freeze_latched || (nu_pfx & (1u << PF_FREEZE))
+                          || (fx_held && !pf_used && now - fx_down_at >= 250u));   /* (FX held alone: frozen while held) */
     if (!NP.hold && !keys) {                             /* (MIDI notes stay until their note off) */
         for (i = held_n - 1; i >= 0; i--) if (held_id[i] < 100) held_del(i);
     }
@@ -818,32 +827,26 @@ static void draw_scale(void)
     knob_panel(edit2 ? "EDIT+K4: > FIND  < 0" : "THE SCALE", edit2 ? N2 : N1, v, f, bp, "SCL: back   EDIT+SCL: stream off");
 }
 
-/* FX held: the sixteen effects, on the white keys F3 .. G5, those on lit */
+/* FX held: the sixteen effects in the page's bottom (the cloud above stays seen), on the white keys F3 .. G5 */
 static void draw_perform(void)
 {
     static const char *const N[PF_N] = {"FREEZE", "REPEAT", "BACK", "TAPE", "OCT +", "OCT -", "CHAOS", "SWARM",
                                         "LOW", "HIGH", "CRUSH", "GATE", "THROW", "SPACE", "PUMP", "VIBE"};
-    static const char *const K[PF_N] = {"F3", "G3", "A3", "B3", "C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5", "D5", "E5", "F5", "G5"};
-    char b[24];
     int e;
     uint32_t on = nu_pfx | (NP.freeze ? 1u : 0u);
-    top_line("NUAGE  PERFORM");
+    g_plane(1); g_fill(0, Y_LOW, GW, GH - Y_LOW, C_PAPER); g_plane(0);
+    g_fill(0, Y_LOW, GW, GH - Y_LOW, C_PAPER);
     for (e = 0; e < PF_N; e++) {
-        int x = 3 + (e & 3) * 59, y = 20 + (e >> 2) * 44;
+        int x = 2 + (e & 3) * 59, y = Y_LOW + 3 + (e >> 2) * 21;
         if ((on >> e) & 1u) {
-            g_fill(x, y, 55, 40, C_INK);
-            g_text_c(N[e], x + 27, y + 10, C_PAPER);
-            g_text_c(K[e], x + 27, y + 24, C_PAPER);
-            if ((pf_latched >> e) & 1u || (e == PF_FREEZE && freeze_latched)) g_rect(x + 2, y + 2, 51, 36, C_PAPER);
+            g_fill(x, y, 56, 19, C_INK);
+            g_text_c(N[e], x + 28, y + 5, C_PAPER);
+            if ((pf_latched >> e) & 1u || (e == PF_FREEZE && freeze_latched)) g_rect(x + 1, y + 1, 54, 17, C_PAPER);
         } else {
-            g_rect(x, y, 55, 40, C_INK);
-            g_text_c(N[e], x + 27, y + 10, C_INK);
-            g_text_c(K[e], x + 27, y + 24, C_INK);
+            g_rect(x, y, 56, 19, C_INK);
+            g_text_c(N[e], x + 28, y + 5, C_INK);
         }
     }
-    g_fmt(b, sizeof b, "K1 DEPTH %d", (int)(nu_pfx_depth * 100.0f + 0.5f));
-    g_text(b, 6, 202, C_INK);
-    g_text("hold: on  tap: latched", 6, 220, C_INK);
 }
 
 static void draw_bt(void)
@@ -908,14 +911,14 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     zones();
     g_plane(1); g_clear(C_PAPER); g_plane(0);
     g_clear(C_PAPER);
-    if (fx_held && page != P_CATCH && page != P_BT) draw_perform();
-    else if (page == P_CLOUD) draw_cloud();
+    if (page == P_CLOUD) draw_cloud();
     else if (page == P_CATCH) draw_catch();
     else if (page == P_FX) draw_fx();
     else if (page == P_LFO) draw_lfo();
     else if (page == P_KEYS) draw_keys();
     else if (page == P_SCALE) draw_scale();
     else draw_bt();
+    if (fx_held && page != P_CATCH && page != P_BT) draw_perform();   /* (over the page's bottom: the cloud stays seen) */
     if (now < toast_until) {
         int w = g_text_w(toast_s) + 16;
         g_fill(GW / 2 - w / 2, 100, w, 22, C_INK);
