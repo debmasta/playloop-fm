@@ -226,7 +226,17 @@ static int mon_n;
 static volatile uint32_t clk_q_at[CLK_Q];
 static volatile uint8_t clk_q_st[CLK_Q];
 static volatile uint32_t clk_w, clk_r;
-static double beat;                      /* quarter notes since the start */
+/* the beat in quarter notes: whole ones and the fraction apart (no doubles on this chip); read modulo 3072,
+ * which every division divides (16 bars, the triplets) */
+static uint32_t beat_i;
+static float beat_f;
+static void beat_add(float x)
+{
+    beat_f += x;
+    while (beat_f >= 1.0f) { beat_f -= 1.0f; beat_i++; }
+    while (beat_f < 0.0f) { beat_f += 1.0f; beat_i--; }
+}
+static float beat_get(void) { return (float)(beat_i % 3072u) + beat_f; }
 static float clk_spp;                    /* samples a pulse (24 a beat), measured */
 static uint32_t clk_last_at, clk_until, clk_pulses;
 static uint8_t clk_started;
@@ -242,7 +252,7 @@ void nu_clock_in(uint8_t st, uint32_t at)
 int nu_clock_ext(void) { return (int32_t)(clk_until - now_samples) > 0; }
 static float spb_now(void) { return nu_clock_ext() && clk_spp > 0.0f ? clk_spp * 24.0f : SR * 60.0f / pl_clampf(NP.bpm, 40.0f, 240.0f); }
 float nu_clock_bpm(void) { return SR * 60.0f / spb_now(); }
-float nu_clock_beat(void) { return (float)beat; }
+float nu_clock_beat(void) { return beat_get(); }
 
 static void clock_events(void)
 {
@@ -252,7 +262,8 @@ static void clock_events(void)
         clk_r++;
         if (st == 0xFA) {                                /* START: the beat is 0 there */
             clk_pulses = 0; clk_started = 1;
-            beat = (double)(int32_t)(now_samples - at) / (double)spb_now();
+            beat_i = 0; beat_f = 0.0f;
+            beat_add((float)(int32_t)(now_samples - at) / spb_now());
         } else if (st == 0xF8) {
             uint32_t d = at - clk_last_at;
             if (d > 0u && (float)d < SR * 0.1f) clk_spp = clk_spp > 0.0f && nu_clock_ext() ? clk_spp + ((float)d - clk_spp) * 0.08f : (float)d;
@@ -260,10 +271,11 @@ static void clock_events(void)
             clk_until = now_samples + (uint32_t)(SR * 0.5f);
             clk_pulses++;
             if (clk_started) {                           /* where the pulses say we are, against where we are */
-                double want = (double)clk_pulses / 24.0;
-                double here = beat - (double)(int32_t)(now_samples - at) / (double)spb_now();
-                double e = want - here;
-                if (e > 0.25 || e < -0.25) beat += e; else beat += e * 0.06;
+                /* (whole beats apart; the fraction, and the beat's count as the pulses give it) */
+                float back = (float)(int32_t)(now_samples - at) / spb_now();
+                int32_t wi = (int32_t)(clk_pulses / 24u) - (int32_t)beat_i;
+                float e = (float)wi + (float)(clk_pulses % 24u) / 24.0f - (beat_f - back);
+                if (e > 0.25f || e < -0.25f) beat_add(e); else beat_add(e * 0.06f);
             }
         }
     }
@@ -323,7 +335,7 @@ static void lfo_run(int n)
         lfo_rt_t *q = &LR[i];
         float ph, v;
         int wrapped;
-        if (o->sync) ph = (float)(beat / (double)LFO_BEATS[lfo_idx(o->rate)] - pl_floorf((float)(beat / (double)LFO_BEATS[lfo_idx(o->rate)])));
+        if (o->sync) { float x = beat_get() / LFO_BEATS[lfo_idx(o->rate)]; ph = x - pl_floorf(x); }
         else ph = pl_wrap01(q->ph + lfo_hz(o->rate) * (float)n / SR);
         ph = pl_wrap01(ph);
         wrapped = ph < q->ph;
@@ -381,9 +393,10 @@ void nu_engine_render(float *l, float *r, int n)
     /* the clock, the LFOs: what they add this block */
     clock_events();
     spb = spb_now();
-    b0 = (float)beat;
-    beat += (double)n / (double)spb;
-    b1 = (float)beat;
+    b0 = beat_get();
+    beat_add((float)n / spb);
+    b1 = beat_get();
+    if (b1 < b0) b1 += 3072.0f;
     lfo_run(n);
     pl_memset(mod, 0, sizeof mod);
     for (k = 0; k < NU_LFOS; k++) {
@@ -444,7 +457,6 @@ void nu_engine_render(float *l, float *r, int n)
                     if (NP.sync[k]) {                    /* on the beat: a grain at each of the division's steps */
                         float d = SYNC_BEATS[sync_idx(e->dens)];
                         int c = (int)pl_floorf(b1 / d) - (int)pl_floorf(b0 / d);
-                        if (b1 < b0) c = 0;
                         if (c > 2) c = 2;
                         while (c-- > 0) grain_spawn(e, k, v, h, len, norm);
                         continue;
