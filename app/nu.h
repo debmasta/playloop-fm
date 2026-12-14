@@ -70,6 +70,18 @@ float nu_in_level(void);                /* the cable's peak, recent (0..1) */
 int nu_grains_active(void);
 float nu_stream_head(int s);            /* where stream s reads now, 0..1 (for the screen) */
 int nu_grain_dots(float *pos, uint8_t *stream, int cap);   /* the live grains' places (the screen) */
+typedef struct { float pos, env, semis, pan, amp; uint8_t back, stream; } nu_grain_view_t;
+int nu_grain_info(nu_grain_view_t *v, int cap);
+float nu_out_level(void);               /* the output's peak, recent (VISION) */
+/* VISION (nu_vision.c): the cloud as light */
+void nu_vision_frame(int show_overlay);
+void nu_vision_knob(int k, int d);
+void nu_vision_mode(int d);
+void nu_vision_color(int d);
+void nu_vision_kick(void);
+const char *nu_vision_names(int k, char *val, int cap);   /* the knob's name, its value as text */
+const char *nu_vision_mode_name(void);
+const char *nu_vision_color_name(void);
 void nu_wave_build(void);               /* main loop: the overview from the sound */
 void nu_demo_sound(void);
 uint8_t *nu_buf(void);                  /* the sound's bytes (the save) */

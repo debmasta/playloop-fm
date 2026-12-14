@@ -11,8 +11,10 @@
  *             keys     the cloud's pitch, while held (C4: as caught)
  *   CATCH     REC      arm: the next sound from the cable is caught; REC again: stop
  *             K1       LO (long, 8 bit 32 kHz) or HI (short, 16 bit 44.1 kHz)     K2  hear the cable (monitor)
+ *   VISION    the cloud as light (nu_vision.c); every control plays the cloud as on CLOUD, but EDIT held:
+ *             K1..K4 TRAIL ZOOM TURN GLOW, ALGO the picture's mode, PRESETS its colours
  *   BLUETOOTH SELECT the row, EDIT connect, FX power, SCL scan, SEQ hang up, ARP forget
- *   HOME the cloud, REC the catch, GLO Bluetooth */
+ *   HOME the cloud (on the cloud: VISION, and back), REC the catch, GLO Bluetooth */
 #include "nu.h"
 #include "pl_app.h"
 #include "pl_ui.h"
@@ -22,14 +24,14 @@
 
 uint8_t pl_leds[NLEDS];
 
-enum { P_CLOUD, P_CATCH, P_BT };
+enum { P_CLOUD, P_CATCH, P_BT, P_VISION };
 static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct;
 static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
 static char toast_s[40];
 static int freeze_latched;
 static float knob_flash[4];
 static int last_knob = -1;
-static uint32_t last_knob_at;
+static uint32_t last_knob_at, touched_at;
 
 void toast(const char *s) { pl_strncpy(toast_s, s, sizeof toast_s); toast_until = now + 1400u; }
 
@@ -126,7 +128,8 @@ static void knob(int k, int d)
         if (k == 1) NP.monitor = stepf(NP.monitor, d, 0.05f);
         return;
     }
-    if (page != P_CLOUD) return;
+    if (page == P_VISION && edit2) { nu_vision_knob(k, d); return; }
+    if (page != P_CLOUD && page != P_VISION) return;
     if (!edit2) {
         if (k == 0) s->pos = pl_wrap01(s->pos + (float)d * 0.004f);
         if (k == 1) s->size = stepf(s->size, d, 0.01f);
@@ -155,7 +158,9 @@ static void controls(const pl_input_t *in)
 {
     int k, i;
     uint32_t keys = in->keys;
-    if (pressed(in, B_HOME)) page = P_CLOUD;
+    if (in->buttons & ~prev_buttons) touched_at = now;
+    for (k = 0; k < NENC; k++) if (in->enc[k]) touched_at = now;
+    if (pressed(in, B_HOME)) page = page == P_CLOUD ? P_VISION : P_CLOUD;
     if (pressed(in, B_GLO)) page = page == P_BT ? P_CLOUD : P_BT;
     if (pressed(in, B_REC)) {
         if (page != P_CATCH) { page = P_CATCH; }
@@ -171,8 +176,12 @@ static void controls(const pl_input_t *in)
         return;
     }
     if (in->enc[E_SELECT]) sel = (sel + in->enc[E_SELECT] % 4 + 8) & 3;
-    if (in->enc[E_ALGO]) NP.room = stepf(NP.room, in->enc[E_ALGO], 0.02f);
-    if (in->enc[E_PRESETS]) NP.shape = stepf(NP.shape, in->enc[E_PRESETS], 0.05f);
+    if (page == P_VISION && edit2) {
+        if (in->enc[E_ALGO]) nu_vision_mode(in->enc[E_ALGO] > 0 ? 1 : -1);
+        if (in->enc[E_PRESETS]) nu_vision_color(in->enc[E_PRESETS] > 0 ? 1 : -1);
+    }
+    else if (in->enc[E_ALGO]) NP.room = stepf(NP.room, in->enc[E_ALGO], 0.02f);
+    else if (in->enc[E_PRESETS]) NP.shape = stepf(NP.shape, in->enc[E_PRESETS], 0.05f);
     if (pressed(in, B_PLAY)) NP.running = !NP.running;
     if (pressed(in, B_SCL)) NP.st[sel].on = !NP.st[sel].on;
     if (pressed(in, B_ENV)) {
@@ -407,6 +416,37 @@ static void draw_bt(void)
     g_text("SEQ hang up  ARP forget  (* known)", 6, 220, C_INK);
 }
 
+/* VISION: the picture fills the screen; a touch brings the bar and the knobs' map up for a moment */
+static void draw_vision(void)
+{
+    static const char *const NAMES1[4] = {"POS", "SIZE", "DENS", "PITCH"};
+    char b[24], v[12];
+    int i, b0;
+    nu_stream_t *cur = &NP.st[sel];
+    nu_vision_frame(!NP.freeze && NP.running);
+    if (now - touched_at > 1800u && !edit2) return;
+    for (b0 = 0; b0 < 2; b0++) { uint16_t *p = g_band_pal[b0]; p[0] = RGB(248, 232, 238); p[1] = RGB(24, 18, 22); p[2] = RGB(90, 80, 96); p[3] = RGB(24, 18, 22); }
+    for (b0 = 25; b0 < 30; b0++) { uint16_t *p = g_band_pal[b0]; p[0] = RGB(24, 18, 22); p[1] = RGB(248, 232, 238); p[2] = RGB(200, 124, 154); p[3] = RGB(248, 232, 238); }
+    g_plane(1); g_fill(0, 0, GW, 16, C_PAPER); g_fill(0, 200, GW, 40, C_PAPER); g_plane(0);
+    g_fill(0, 200, GW, 40, C_PAPER);
+    g_fmt(b, sizeof b, "%s  %s", nu_vision_mode_name(), nu_vision_color_name());
+    top_line(NP.freeze ? "FROZEN" : edit2 ? b : "VISION");
+    for (i = 0; i < 4; i++) {
+        int x = 4 + i * 59;
+        float f;
+        const char *nm;
+        if (edit2) { nm = nu_vision_names(i, v, sizeof v); }
+        else {
+            nm = NAMES1[i];
+            f = i == 0 ? cur->pos : i == 1 ? cur->size : i == 2 ? cur->dens : 0.0f;
+            if (i == 3) g_fmt(v, sizeof v, "%+d", cur->pitch); else g_fmt(v, sizeof v, "%d", (int)(f * 100.0f + 0.5f));
+        }
+        g_text(nm, x, 204, C_INK);
+        g_caps(v, x, 222, 2, C_INK);
+        if (last_knob == i && now - last_knob_at < 600u) { g_plane(1); g_fill(x - 2, 202, 56, 36, C_INK); g_plane(0); }
+    }
+}
+
 static void leds(void)
 {
     int i;
@@ -419,7 +459,7 @@ static void leds(void)
     pl_leds[B_LFO] = NP.st[sel].drift > 0.0f ? LED_ON : LED_GLOW;
     pl_leds[B_ARP] = NP.gate ? LED_ON : LED_GLOW;
     pl_leds[B_GLO] = page == P_BT ? LED_ON : LED_GLOW;
-    pl_leds[B_HOME] = page == P_CLOUD ? LED_ON : LED_GLOW;
+    pl_leds[B_HOME] = page == P_CLOUD ? LED_ON : page == P_VISION ? LED_BREATH : LED_GLOW;
     pl_leds[B_SEQ] = LED_GLOW;
     pl_leds[B_SAVE] = save_pending ? LED_ON : LED_GLOW;
     pl_leds[B_EDIT] = edit2 ? LED_ON : LED_GLOW;
@@ -440,7 +480,8 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     zones();
     g_plane(1); g_clear(C_PAPER); g_plane(0);
     g_clear(C_PAPER);
-    if (page == P_CLOUD) draw_cloud();
+    if (page == P_VISION) draw_vision();
+    else if (page == P_CLOUD) draw_cloud();
     else if (page == P_CATCH) draw_catch();
     else draw_bt();
     if (now < toast_until) {

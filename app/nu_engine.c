@@ -34,7 +34,8 @@ typedef struct {
     float last_pos;
 } stream_rt_t;
 static stream_rt_t SR_[NU_STREAMS];
-static float gate_amp;
+static float gate_amp, out_peak;
+float nu_out_level(void) { return out_peak; }
 
 /* ---------------------------------------------------------------- mu-law (G.711) */
 static uint8_t ulaw_enc(float x)
@@ -279,6 +280,11 @@ void nu_engine_render(float *l, float *r, int n)
         l[i] = pl_ftanh(dl);
         r[i] = pl_ftanh(dr);
     }
+    {   /* the output's peak, for VISION */
+        float pk = 0.0f;
+        for (i = 0; i < n; i += 4) { float a = pl_absf(l[i]) + pl_absf(r[i]); if (a > pk) pk = a; }
+        out_peak = pk * 0.5f > out_peak ? pk * 0.5f : out_peak * 0.95f;
+    }
     mon_n = 0;
     now_samples += (uint32_t)n;
 }
@@ -378,6 +384,30 @@ int nu_grain_dots(float *pos, uint8_t *stream, int cap)
     if (len < 2u) return 0;
     for (k = 0; k < NU_GRAINS && c < cap; k++)
         if (G[k].on) { pos[c] = G[k].p / (float)len; stream[c] = G[k].s; c++; }
+    return c;
+}
+
+/* the live grains for VISION: place 0..1, envelope 0..1, semitones off the sound's own pitch, pan -1..1, level */
+int nu_grain_info(nu_grain_view_t *v, int cap)
+{
+    int k, c = 0;
+    uint32_t len = SND.len;
+    if (len < 2u) return 0;
+    for (k = 0; k < NU_GRAINS && c < cap; k++) {
+        const grain_t *g = &G[k];
+        float a, ph;
+        if (!g->on) continue;
+        ph = g->ph;
+        v[c].pos = g->p / (float)len;
+        v[c].env = pl_fsin01(ph * 0.5f);
+        v[c].semis = 12.0f * pl_log2f(pl_absf(g->inc) * SR / (float)SND.rate);
+        a = g->gl + g->gr;
+        v[c].pan = a > 0.0001f ? (g->gr - g->gl) / a : 0.0f;
+        v[c].amp = a;
+        v[c].back = g->inc < 0.0f;
+        v[c].stream = g->s;
+        c++;
+    }
     return c;
 }
 

@@ -11,7 +11,7 @@ Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm
 
 | | |
 |---|---|
-| HOME | the cloud |
+| HOME | the cloud; on the cloud: VISION, and back |
 | REC | the catch page; REC again: arm (it starts with the sound), REC again: stop |
 | GLO | Bluetooth |
 | K1..K4 | the selected stream: POS SIZE DENS PITCH (EDIT held: SPRAY SCAN WIDTH LEVEL) |
@@ -26,6 +26,13 @@ Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm
 | SEQ | dice the stream |
 | ARP | the keys gate the cloud (else they transpose it) |
 | keys | the pitch while held (C4: as caught), OCT-/OCT+ the octave |
+
+On VISION the cloud is drawn as light: every grain a spot on a glowing screen with an afterglow, fed back on
+itself. Every control still plays the cloud; with EDIT held K1..K4 are TRAIL ZOOM TURN GLOW, ALGO the mode
+(CLOUD: the sound left to right, pitch up and down; ORBIT: the sound around a circle, a ring a stream; RAIN: the
+grains fall, the cloud's history down the screen; THREAD: one beam from grain to grain) and PRESETS the colours
+(PAPER, ROSE, NIGHT, DAWN, ASH). A kick in the sound punches the zoom. FX frozen: the picture holds. A touch shows
+the bar and the knobs for a moment.
 
 On the catch page: K1 LO (8 bit 32 kHz, ~9.6 s) or HI (16 bit 44.1 kHz, ~3.5 s), K2 hear the cable.
 

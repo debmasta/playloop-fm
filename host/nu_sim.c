@@ -89,6 +89,32 @@ int main(void)
     press(B_GLO); run(100); shot("bt.ppm");
     press(B_GLO); press(B_HOME); in.enc[E_K4] = 5; run(50); press(B_SAVE); run(300);
     { uint32_t l0 = SND.len; int p0 = NP.st[0].pitch; pl_app_init(44117.647f, ms); run(200); printf("reload len %u (was %u) pitch %d (was %d)\n", SND.len, l0, NP.st[0].pitch, p0); }
+    /* VISION: a strip of frames for each mode and colour (vis_<m><c>_<n>.ppm), and a film (film_<n>.ppm) */
+    {
+        extern void nu_vision_knob(int k, int d); extern void nu_vision_mode(int d); extern void nu_vision_color(int d);
+        char fn[64]; int m, f, k;
+        NP.st[0].on = NP.st[1].on = NP.st[2].on = 1; NP.st[3].on = 1;
+        NP.st[0].dens = 0.75f; NP.st[1].dens = 0.6f; NP.st[1].pitch = 7; NP.st[2].pitch = -12; NP.st[2].scan = 0.3f; NP.st[3].pitch = 12; NP.st[3].scan = -0.4f;
+        NP.st[0].scan = 0.15f; NP.st[1].drift = 1.0f; NP.st[0].spray = 0.15f; NP.st[1].pan = 1.0f;
+        press(B_REC); press(B_HOME); press(B_HOME);   /* the catch, the cloud, VISION */
+        for (k = 0; k < 4; k++) NP.st[k].level = 0.8f;
+        ms += 3000; run(60);
+        static const int MODE_COL[4][2] = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
+        for (m = 0; m < 4; m++) {
+            if (m) nu_vision_mode(1);
+            if (m) nu_vision_color(1);
+            if (m == 1) { nu_vision_knob(2, 20); nu_vision_knob(1, 10); nu_vision_knob(0, 25); }   /* ORBIT: turning, a tunnel */
+            if (m == 2) { nu_vision_knob(2, -20); nu_vision_knob(1, -10); nu_vision_knob(0, 15); }
+            if (m == 3) { nu_vision_knob(0, -40); }
+            for (f = 0; f < 90; f++) { run(17); if (f % 15 == 14) { sprintf(fn, "vis_%d_%d.ppm", m, f / 15); ms += 3000; shot(fn); } }
+            (void)MODE_COL; (void)k;
+        }
+        nu_vision_color(1); nu_vision_mode(1);   /* ASH, CLOUD */
+        for (f = 0; f < 240; f++) { run(17); ms += 2000; sprintf(fn, "film_%03d.ppm", f);
+            if (f == 80) nu_vision_mode(1); if (f == 80) nu_vision_color(-4); if (f == 160) nu_vision_mode(2);
+            if (f == 160) nu_vision_color(2); shot(fn); }
+        in.buttons = 1u << B_EDIT; in.enc[E_K2] = 3; pl_app_frame(&in, ms += 17); shot("vis_overlay.ppm"); in.buttons = 0;
+    }
     wav_write("nuage.wav");
     printf("len %u rate %u gain %.2f\n", SND.len, SND.rate, SND.gain);
     return 0;

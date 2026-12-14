@@ -54,8 +54,8 @@ BTA = False                          # --bta: Bluetooth audio out to headphones 
 TEL = False                          # --bta --tel: the phone's: USB audio in at 48 kHz too, no stems
 MEASURE = False                      # --ble --measure: link with room to spare, report the sizes, no package
 # the app's units: the sound engine at -O2 (the audio interrupt), everything else -Os
-APP_UNITS = ["nu_engine.c", "pl_gfx.c", "nu_main.c", "nu_compat.c"]   # NUAGE FM-1
-FAST_UNITS = {"nu_engine.c"}
+APP_UNITS = ["nu_engine.c", "pl_gfx.c", "nu_main.c", "nu_vision.c", "nu_compat.c"]   # NUAGE FM-1
+FAST_UNITS = {"nu_engine.c", "nu_vision.c"}
 HAL_DIRS = (FW / "bsp" / "chip", FW / "bsp" / "boards" / "fm1")
 HAL_INC = [f"-I{d.relative_to(SRC)}" for d in HAL_DIRS]
 
