@@ -401,7 +401,12 @@ int bt_audio_feed(const int32_t *q15_pcm, uint32_t n)   /* 1: it streams (audio.
         ba_pcm_cnt++;
         if (ba_pcm_cnt >= BT_SBC_SAMPLES_PER_FRAME) {
             uint8_t frame[128];
-            uint32_t slen = bt_sbc_encode(&ba_sbc, ba_pcm_acc, frame), k;
+            uint32_t slen, k;
+            /* (NUAGE test: no interrupt lands inside the encoder; every crash so far took the key scan's interrupt
+             * there, its entry read one bit off) */
+            __asm__ volatile("cli" ::: "memory");
+            slen = bt_sbc_encode(&ba_sbc, ba_pcm_acc, frame);
+            __asm__ volatile("csync\n\tsti" ::: "memory");
             for (k = 0; k < slen && ba_mlen + k < sizeof ba_mbuf; k++)
                 ba_mbuf[ba_mlen + k] = frame[k];
             ba_mlen += k;
