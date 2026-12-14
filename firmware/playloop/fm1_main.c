@@ -704,7 +704,7 @@ int plat_battery(void)                       /* 0..100 %, -1 not read yet */
             return PC[i - 1u] + (int)((mv - MV[i - 1u]) * (uint32_t)(PC[i] - PC[i - 1u]) / (uint32_t)(MV[i] - MV[i - 1u]));
     return 100;
 }
-int plat_usb_power(void) { return usb.config != 0; }
+int plat_usb_power(void) { return usb.config != 0 && !usb.suspended; }   /* (a host there: its frame number moves) */
 
 static void input_read(uint32_t ms)
 {
