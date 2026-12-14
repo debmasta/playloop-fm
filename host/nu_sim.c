@@ -152,15 +152,16 @@ int main(void)
         static const int WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
         char nm[32]; int e;
         NP.scale = 0; NP.scatter = 0;
+        press(B_FX);
         for (e = 0; e < 16; e++) {
-            in.buttons = 1u << B_FX; run(50);
+            if (e == 13) continue;                       /* (F#5 is the freeze key, not white: WK[13] = E5 still) */
             in.keys = 1u << WK[e]; run(700);
             if (e == 3) shot("perform.ppm");
-            in.keys = 0; in.buttons = 0; run(400);
+            in.keys = 0; run(400);
             sprintf(nm, "fx %d", e); wav_part("t_fx.wav", nm);
         }
-        in.buttons = 1u << B_FX; run(50); in.keys = 1u << WK[1]; run(100); in.keys = 0; run(50); in.keys = 1u << WK[12]; run(100); in.keys = 0; run(50);
-        shot("perform_latched.ppm"); in.buttons = 0; run(1500);
+        in.keys = 1u << WK[1]; run(100); in.keys = 0; run(50); in.keys = 1u << WK[12]; run(100); in.keys = 0; run(50);
+        shot("perform_latched.ppm"); press(B_FX); run(1500);
         printf("latched pfx %x freeze %d\n", nu_pfx, NP.freeze);
         wav_part("t_fx_latched.wav", "repeat+throw latched");
     }

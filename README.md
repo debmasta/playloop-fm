@@ -25,7 +25,7 @@ Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm
 | PLAY | the cloud on / off |
 | SCL | the scale page; EDIT+SCL: the stream on / off |
 | F#5 (the last black key) | freeze: held, while held; tapped, latched (a snowflake on the cloud page) |
-| FX | tapped: freeze on (or, anything on: all off); held: frozen while held, and the performance effects on the white keys (below) |
+| FX | the PERFORM page (the effects on the white keys, the cloud above), and back; EDIT+FX: every effect off |
 | ARP | the keys' mode: transpose, mono, poly |
 | keys | the pitch (C4: as caught), OCT-/OCT+ the octave; MIDI notes in (USB, the jack) play too |
 
@@ -46,11 +46,11 @@ keys', an LFO on PITCH) lands on the scale. After a catch NUAGE listens for the 
 the nearest C, so a key plays the note it says; a chord or a noise has no clear note: tune it by hand. EDIT held: K1
 KEYMAP (the keys play the scale's degrees), K4 right: find the note again, left: tune 0 (as caught).
 
-PERFORM (FX held): the white keys F3 .. G5 play sixteen effects, on while held, latched by a tap (a press lets a
+PERFORM (FX): the white keys F3 .. G5 play sixteen effects, on while held, latched by a tap (a press lets a
 latched one go): FREEZE, REPEAT (the same slice each 1/16), BACK (backwards), TAPE (slowing down), OCT +, OCT -,
 CHAOS (spray and random pitch, on the scale if one is set), SWARM (dense, small), LOW and HIGH (a resonant sweep),
 CRUSH, GATE (1/16), THROW (all into the delay), SPACE (the room wide open), PUMP (ducked on the beat), VIBE
-(vibrato). K1 their depth.
+(vibrato). K1..K4 the stream as on CLOUD, EDIT+K1 the effects' depth.
 
 On the catch page: K1 LO (8 bit 32 kHz, ~9.2 s) or HI (16 bit 44.1 kHz, ~3.3 s), K2 hear the cable.
 

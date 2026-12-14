@@ -26,12 +26,12 @@
 
 uint8_t pl_leds[NLEDS];
 
-enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS, P_SCALE };
+enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS, P_SCALE, P_PERF };
 static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct, lfo_sel;
-static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
+static uint32_t prev_buttons, prev_keys, now, toast_until;
 static char toast_s[40];
 #define K_FREEZE 25                              /* the last black key, F#5: freeze, at once (held: while held, tap: latched) */
-static int freeze_latched, want_detect, bt_log, fx_held, pf_used, fk_held;
+static int freeze_latched, want_detect, bt_log, fx_held, fk_held;
 static uint32_t fk_t0;
 static uint32_t pf_held, pf_latched, pf_consumed, pf_keys, pf_t0[PF_N];
 static int white_of(int i)                       /* key i (0 = F3): its white key's index, -1 a black one */
@@ -148,6 +148,15 @@ static void knob(int k, int d)
         if (k == 0 && d) { cap_q = d > 0 ? Q_HI : Q_LO; }
         if (k == 1) NP.monitor = stepf(NP.monitor, d, 0.05f);
         break;
+    case P_PERF:                                         /* PERFORM: the stream's knobs as on CLOUD; EDIT+K1 the effects' depth */
+        if (edit2 && k == 0) {
+            static char tb[20];
+            nu_pfx_depth = pl_clampf(nu_pfx_depth + (float)d * 0.02f, 0.0f, 1.0f);
+            g_fmt(tb, sizeof tb, "FX depth %d", (int)(nu_pfx_depth * 100.0f + 0.5f));
+            toast(tb);
+            break;
+        }
+        /* fall through */
     case P_CLOUD:
         if (!edit2) {
             if (k == 0) s->pos = pl_wrap01(s->pos + (float)d * 0.004f);
@@ -326,16 +335,7 @@ static void controls(const pl_input_t *in)
     if (page == P_BT) { bt_controls(in); return; }
 
     edit2 = held(in, B_EDIT);
-    fx_held = held(in, B_FX);
-    if (fx_held) {                                       /* FX held: K1 the effects' depth */
-        if (in->enc[E_K1]) {
-            static char tb[20];
-            nu_pfx_depth = pl_clampf(nu_pfx_depth + (float)in->enc[E_K1] * 0.02f, 0.0f, 1.0f);
-            g_fmt(tb, sizeof tb, "FX depth %d", (int)(nu_pfx_depth * 100.0f + 0.5f));
-            toast(tb);
-        }
-    } else
-        for (k = 0; k < 4; k++) if (in->enc[E_K1 + k]) knob(k, in->enc[E_K1 + k]);
+    for (k = 0; k < 4; k++) if (in->enc[E_K1 + k]) knob(k, in->enc[E_K1 + k]);
     if (pressed(in, B_PLAY)) NP.running = !NP.running;
     if (page != P_CATCH) {
         if (in->enc[E_SELECT]) {
@@ -368,15 +368,13 @@ static void controls(const pl_input_t *in)
         }
         if (pressed(in, B_OCTDN)) oct = pl_clampi(oct - 1, -2, 2);
         if (pressed(in, B_OCTUP)) oct = pl_clampi(oct + 1, -2, 2);
-        if (pressed(in, B_FX)) { fx_down_at = now; pf_used = 0; }
-        if (!held(in, B_FX) && (prev_buttons & (1u << B_FX))) {   /* FX tapped alone: freeze on; anything on: all off */
-            if (!pf_used && now - fx_down_at < 250u) {
-                if (freeze_latched || pf_latched) { freeze_latched = 0; pf_latched = 0; }
-                else freeze_latched = 1;
-            }
+        if (pressed(in, B_FX)) {                         /* FX: the PERFORM page, and back; EDIT+FX: every effect off */
+            if (edit2) { pf_latched = 0; freeze_latched = 0; toast("all off"); }
+            else page = page == P_PERF ? P_CLOUD : P_PERF;
         }
     }
-    /* the keys (C4, key 7: as caught); FX held, a white key: its effect, while held, a tap latches it */
+    fx_held = page == P_PERF;
+    /* the keys (C4, key 7: as caught); on PERFORM a white key: its effect, while held, a tap latches it */
     for (i = 0; i < NKEYS; i++) {
         uint32_t b = 1u << i;
         int w;
@@ -391,7 +389,7 @@ static void controls(const pl_input_t *in)
         if ((keys & b) && !(prev_keys & b)) {
             if (fx_held && page != P_CATCH && (w = white_of(i)) >= 0 && w < PF_N) {
                 uint32_t e = 1u << w;
-                pf_keys |= b; pf_used = 1;
+                pf_keys |= b;
                 if (pf_latched & e) { pf_latched &= ~e; pf_consumed |= e; }
                 else { pf_held |= e; pf_t0[w] = now; }
             } else key_down(i, (NP.keymap ? nu_scale_degree(i - 7) : i - 7) + 12 * oct);
@@ -407,7 +405,7 @@ static void controls(const pl_input_t *in)
     }
     nu_pfx = pf_held | pf_latched;
     NP.freeze = (uint8_t)(freeze_latched || (nu_pfx & (1u << PF_FREEZE))
-                          || (fx_held && !pf_used && now - fx_down_at >= 250u) || (fk_held && now - fk_t0 >= 250u));   /* (FX held alone: frozen while held) */
+                          || (fk_held && now - fk_t0 >= 250u));
     if (!NP.hold && !(keys & ~(1u << K_FREEZE))) {                             /* (MIDI notes stay until their note off) */
         for (i = held_n - 1; i >= 0; i--) if (held_id[i] < 100) held_del(i);
     }
@@ -901,7 +899,7 @@ static void leds(void)
     pl_memset(pl_leds, 0, sizeof pl_leds);
     pl_leds[B_PLAY] = NP.running ? LED_ON : LED_GLOW;
     pl_leds[B_REC] = nu_capture_state() == CAP_REC ? LED_ON : nu_capture_state() == CAP_ARMED ? LED_BREATH : LED_GLOW;
-    pl_leds[B_FX] = NP.freeze || nu_pfx ? LED_ON : LED_GLOW;
+    pl_leds[B_FX] = page == P_PERF ? LED_ON : nu_pfx ? LED_MID : LED_GLOW;
     pl_leds[B_SCL] = page == P_SCALE ? LED_ON : NP.scale ? LED_MID : LED_GLOW;
     pl_leds[B_ENV] = page == P_KEYS ? LED_ON : LED_GLOW;
     pl_leds[B_LFO] = page == P_LFO ? LED_ON : (NP.lfo[0].dest || NP.lfo[1].dest) ? LED_MID : LED_GLOW;
@@ -931,14 +929,14 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     zones();
     g_plane(1); g_clear(C_PAPER); g_plane(0);
     g_clear(C_PAPER);
-    if (page == P_CLOUD) draw_cloud();
+    if (page == P_CLOUD || page == P_PERF) draw_cloud();
     else if (page == P_CATCH) draw_catch();
     else if (page == P_FX) draw_fx();
     else if (page == P_LFO) draw_lfo();
     else if (page == P_KEYS) draw_keys();
     else if (page == P_SCALE) draw_scale();
     else draw_bt();
-    if (fx_held && page != P_CATCH && page != P_BT) draw_perform();   /* (over the page's bottom: the cloud stays seen) */
+    if (page == P_PERF) draw_perform();                   /* (over the cloud page's bottom: the cloud stays seen) */
     if (now < toast_until) {
         int w = g_text_w(toast_s) + 16;
         g_fill(GW / 2 - w / 2, 100, w, 22, C_INK);
