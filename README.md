@@ -23,7 +23,7 @@ Built on the platform of [PlayLoop FM](https://github.com/perplex-on/playloop-fm
 | PRESETS | the grains' shape (EDIT held, on CLOUD: how often grains play backwards) |
 | SEQ | the stream on the beat: DENS becomes a division, 1/1 .. 1/64 (EDIT+SEQ: dice the stream); on LFO: sync |
 | PLAY | the cloud on / off |
-| SCL | the stream on / off |
+| SCL | the scale page; EDIT+SCL: the stream on / off |
 | FX | freeze (hold, or tap to latch) |
 | ARP | the keys' mode: transpose, mono, poly |
 | keys | the pitch (C4: as caught), OCT-/OCT+ the octave; MIDI notes in (USB, the jack) play too |
@@ -38,9 +38,16 @@ ROOM). EDIT held: K1 sync, K4 which stream.
 
 KEYS page: K1 ATTACK, K2 RELEASE, K3 MODE, K4 HOLD (the keys latch; a second press lets go).
 
+SCALE page: K1 KEY (the tonic), K2 SCALE (chromatic, major, minor, harmonic and melodic minor, dorian, phrygian,
+lydian, mixolydian, pentatonic, minor pentatonic, hijaz, blues, in sen, whole tone, fifths, octaves), K3 SPREAD (each
+grain a note of the scale at random, up to two octaves around), K4 TUNE. Every grain's pitch (the stream's, the
+keys', an LFO on PITCH) lands on the scale. After a catch NUAGE listens for the sound's note (YIN) and tunes it onto
+the nearest C, so a key plays the note it says; a chord or a noise has no clear note: tune it by hand. EDIT held: K1
+KEYMAP (the keys play the scale's degrees), K4 right: find the note again, left: tune 0 (as caught).
+
 On the catch page: K1 LO (8 bit 32 kHz, ~9.2 s) or HI (16 bit 44.1 kHz, ~3.3 s), K2 hear the cable.
 
-A save from 0.1 loads into 0.2 (its sound and settings; the new ones start at their defaults).
+A save from 0.1 or 0.2 loads into 0.3 (its sound and settings; the new ones start at their defaults).
 
 ## Build
 

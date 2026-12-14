@@ -61,6 +61,13 @@ typedef struct {
     uint8_t hold;                        /* the keys latch: a second press lets go */
     uint8_t sync[NU_STREAMS];            /* the stream's grains on the beat: DENS is then a division */
     nu_lfo_t lfo[NU_LFOS];
+    /* (0.3: a save from before keeps the defaults for these) */
+    float tune;                          /* semitones on every grain: the sound brought onto a C (found, or by hand) */
+    float det_note;                      /* the sound's note as found (MIDI, with its cents), 0: none */
+    float scatter;                       /* 0..1: each grain a note of the scale at random, up to two octaves around */
+    uint8_t scale;                       /* NU_SCALES; 0: chromatic (no scale) */
+    uint8_t key;                         /* the tonic, 0 C .. 11 B */
+    uint8_t keymap;                      /* the keys play the scale's degrees */
 } nu_params_t;
 
 /* the keys' clouds, as the main loop holds them (not saved) */
@@ -109,6 +116,13 @@ const char *nu_sync_name(float dens);   /* DENS as a division */
 const char *nu_lfo_rate_name(const nu_lfo_t *o, char *b, int cap);
 const char *nu_delay_name(char *b, int cap);
 int nu_voice_level(int v);
+/* 0.3: scales, the sound's note */
+#define NU_SCALES 17
+const char *nu_scale_name(int i);
+uint16_t nu_scale_mask(int i);          /* bit k: the note k semitones above the tonic */
+int nu_scale_degree(int d);             /* main loop: the d-th degree of NP.scale on NP.key, semitones from C */
+int nu_detect(float *midi);             /* main loop: the sound's note; 1 found (*midi), 0 none clear */
+void nu_pc_counts(uint8_t c[12]);       /* the live grains, by note (C..B) */
 void nu_app_note(uint8_t status, uint8_t note, uint8_t vel);   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
 void nu_wave_build(void);               /* main loop: the overview from the sound */
 void nu_demo_sound(void);

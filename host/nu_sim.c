@@ -94,7 +94,7 @@ int main(void)
     press(B_REC); run(300); shot("armed.ppm");
     feed_tone = 1; run(2500); shot("rec.ppm");
     feed_tone = 0; press(B_REC); run(200);
-    run(4000); shot("cloud_caught.ppm");
+    run(4000); shot("cloud_caught.ppm"); printf("after the catch: det %.2f tune %.2f\n", NP.det_note, NP.tune);
     press(B_GLO); run(100); shot("fx.ppm");
     press(B_GLO); run(100); shot("bt.ppm");
     press(B_GLO); press(B_HOME); in.enc[E_K4] = 5; run(50); press(B_SAVE); run(300);
@@ -136,5 +136,12 @@ int main(void)
     printf("clock: ext %d bpm %.1f beat %.2f (want ~%.2f)\n", nu_clock_ext(), nu_clock_bpm(), nu_clock_beat(), 199.0 / 24.0);
     nu_app_note(0x80, 57, 0); run(1500); wav_part("t_midi.wav", "midi note A3");
     printf("nan %d\n", nan_seen);
+    /* the scale: the caught 330 Hz (E4 +2c) found, tuned onto C; A minor, scattered */
+    { float m = 0; int f = nu_detect(&m); printf("detect: %d %.2f (E4 = 64.02)  det_note %.2f tune %.2f\n", f, m, NP.det_note, NP.tune); }
+    NP.keys = K_TRANSPOSE; NP.scale = 2; NP.key = 9; NP.scatter = 0.6f; NP.st[0].dens = 0.8f; NP.st[1].dens = 0.8f;
+    press(B_HOME); press(B_SCL); run(2000); shot("scale.ppm");
+    { uint8_t c[12]; int i; nu_pc_counts(c); printf("grains by note:"); for (i = 0; i < 12; i++) printf(" %d", c[i]); printf("  (A minor: C D E F G A B)\n"); }
+    wav_part("t_scale.wav", "A minor scatter");
+    in.buttons = 1u << B_EDIT; pl_app_frame(&in, ms += 17); shot("scale_edit.ppm"); in.buttons = 0;
     return 0;
 }

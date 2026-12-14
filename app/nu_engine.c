@@ -26,6 +26,7 @@ typedef struct {
     float ph, phinc;                     /* its envelope, 0..1 */
     float gl, gr;
     uint8_t on, s, v;                    /* its stream, its voice (the key it plays for) */
+    uint8_t pc;                          /* its note, C..B (12: off the scale's grid)) */
 } grain_t;
 static grain_t G[NU_GRAINS];
 
@@ -171,6 +172,7 @@ void nu_engine_init(float sr)
         NP.lfo[i].shape = i ? NLS_DRIFT : NLS_SINE; NP.lfo[i].dest = LD_OFF; NP.lfo[i].target = 4;
     }
     NV.gate[0] = 1;
+    NP.tune = 0.0f; NP.det_note = 0.0f; NP.scatter = 0.0f; NP.scale = 0; NP.key = 0; NP.keymap = 0;
     SND.rate = 32000;
     SND.q = Q_LO;
     SND.gain = 1.0f;
@@ -185,6 +187,43 @@ typedef struct {
 static float size_s(float u) { return 0.008f * pl_powf(125.0f, u); }   /* 8 ms .. 1 s */
 static float dens_hz(float u) { return 0.5f * pl_powf(160.0f, u); }    /* 0.5 .. 80 a second */
 
+/* ---------------------------------------------------------------- scales */
+static const uint16_t SCALE_MASK[NU_SCALES] = {
+    0xFFF,                                                   /* CHROMA */
+    0xAB5, 0x5AD, 0x9AD, 0xAAD, 0x6AD, 0x5AB, 0xAD5, 0x6B5,  /* MAJOR MINOR HARM MIN MEL MIN DORIAN PHRYGIAN LYDIAN MIXOLYD */
+    0x295, 0x4A9, 0x5B3, 0x4E9, 0x4A3, 0x555, 0x081, 0x001,  /* PENTA PENTA MIN HIJAZ BLUES IN SEN WHOLE FIFTHS OCTAVES */
+};
+static const char *const SCALE_NAMES[NU_SCALES] = {"CHROMA", "MAJOR", "MINOR", "HARM MIN", "MEL MIN", "DORIAN", "PHRYGIAN",
+    "LYDIAN", "MIXOLYD", "PENTA", "PENTA MIN", "HIJAZ", "BLUES", "IN SEN", "WHOLE", "FIFTHS", "OCTAVES"};
+const char *nu_scale_name(int i) { return SCALE_NAMES[pl_clampi(i, 0, NU_SCALES - 1)]; }
+uint16_t nu_scale_mask(int i) { return SCALE_MASK[pl_clampi(i, 0, NU_SCALES - 1)]; }
+
+static int fdiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+/* n semitones from C onto the scale: the nearest of its notes (the lower on a tie) */
+static int scale_quant(int n, uint16_t m, int key)
+{
+    int r = n - key, o = fdiv(r, 12), pc = r - 12 * o, d;
+    for (d = 0; d < 7; d++) {
+        if (m & (1u << ((pc - d + 12) % 12))) return n - d;
+        if (m & (1u << ((pc + d) % 12))) return n + d;
+    }
+    return n;
+}
+/* from a note on the scale, k of its degrees up (or down) */
+static int scale_step(int n, int k, uint16_t m)
+{
+    int key = NP.key;
+    while (k > 0) { n++; if (m & (1u << (((n - key) % 12 + 12) % 12))) k--; }
+    while (k < 0) { n--; if (m & (1u << (((n - key) % 12 + 12) % 12))) k++; }
+    return n;
+}
+int nu_scale_degree(int d)
+{
+    uint16_t m = nu_scale_mask(NP.scale);
+    return scale_step(NP.key, d, m);
+}
+static int scale_size(uint16_t m) { int c = 0; while (m) { c += m & 1u; m >>= 1; } return c; }
+
 static void grain_spawn(const eff_t *p, int s, int v, float head, uint32_t len, float norm)
 {
     grain_t *g = 0;
@@ -194,7 +233,17 @@ static void grain_spawn(const eff_t *p, int s, int v, float head, uint32_t len, 
     if (!g) return;                                  /* all busy: skip this one */
     dur = size_s(p->size) * SR;
     if (dur < 32.0f) dur = 32.0f;
-    semis = p->pitch_f + (float)NV.note[v] + (pl_rng_unit(&rng) - 0.5f) * p->spray * 0.6f;   /* (a little detune with the spray) */
+    semis = p->pitch_f + (float)NV.note[v];
+    g->pc = 12;
+    if (NP.scale || NP.scatter > 0.0f) {                 /* onto the scale's notes, and maybe a few of its degrees off */
+        uint16_t m = SCALE_MASK[NP.scale < NU_SCALES ? NP.scale : 0];
+        int n = (int)pl_floorf(semis + 0.5f), reach = (int)(NP.scatter * (float)(2 * scale_size(m)) + 0.5f);
+        n = scale_quant(n, m, NP.key);
+        if (reach > 0) n = scale_step(n, (int)(pl_rng_unit(&rng) * (float)(2 * reach + 1)) - reach, m);
+        semis = (float)n;
+        g->pc = (uint8_t)(((n % 12) + 12) % 12);
+    } else semis += (pl_rng_unit(&rng) - 0.5f) * p->spray * 0.6f;   /* (a little detune with the spray) */
+    semis += NP.tune;
     rate = (float)SND.rate / SR * pl_exp2f(semis / 12.0f);
     start = head + (pl_rng_unit(&rng) - 0.5f) * p->spray;
     start = pl_wrap01(start) * (float)len;
@@ -669,6 +718,65 @@ int nu_grain_dots(float *pos, uint8_t *stream, int cap)
     for (k = 0; k < NU_GRAINS && c < cap; k++)
         if (G[k].on && venv[G[k].v] > 0.02f) { pos[c] = G[k].p / (float)len; stream[c] = G[k].s; c++; }
     return c;
+}
+
+void nu_pc_counts(uint8_t c[12])
+{
+    int k;
+    pl_memset(c, 0, 12);
+    for (k = 0; k < NU_GRAINS; k++) if (G[k].on && G[k].pc < 12 && venv[G[k].v] > 0.02f && c[G[k].pc] < 255) c[G[k].pc]++;
+}
+
+/* the sound's note (main loop): YIN (de Cheveigné & Kawahara 2002) on three windows of its loudest part, 55 Hz ..
+ * 1.5 kHz. Found: the three agree within half a semitone, each clear (its dip under 0.2). */
+static float yin_at(uint32_t at, uint32_t W, uint32_t tmin, uint32_t tmax, float *clear)
+{
+    uint32_t t, i;
+    float run = 0.0f, best = 2.0f, bt = 0.0f, d0 = 0.0f, d1 = 0.0f, c0 = 2.0f, c1 = 2.0f;
+    int found = 0;
+    for (t = 1; t <= tmax + 1u; t++) {
+        float d = 0.0f, c;
+        for (i = 0; i < W; i++) { float e = snd_at(at + i) - snd_at(at + i + t); d += e * e; }
+        run += d;
+        c = run > 0.0f ? d * (float)t / run : 1.0f;
+        if (t > tmin + 1u && c1 < c0 && c1 <= c) {       /* a dip at t - 1 */
+            if (!found && c1 < 0.2f) found = 1;
+            if (c1 < best) {
+                float den = c0 - 2.0f * c1 + c, sh = den > 0.0f ? 0.5f * (c0 - c) / den : 0.0f;
+                best = c1; bt = (float)(t - 1u) + pl_clampf(sh, -0.5f, 0.5f);
+            }
+            if (found) break;                            /* the first clear dip: the period (not its multiples) */
+        }
+        d0 = d1; d1 = d; c0 = c1; c1 = c;
+    }
+    (void)d0;
+    *clear = best;
+    return bt;
+}
+
+int nu_detect(float *midi)
+{
+    uint32_t len = SND.len, rate = SND.rate, W = 1024u, tmin = rate / 1500u, tmax = rate / 55u, need = W + tmax + 2u, at, best_at = 0, k;
+    float best_e = -1.0f, notes[3];
+    int ok = 0, w;
+    if (len < need + 3u * W) return 0;
+    for (at = 0; at + need + 2u * W < len; at += W) {   /* the loudest stretch */
+        float e = 0.0f;
+        for (k = 0; k < W; k += 4u) { float v = snd_at(at + k); e += v * v; }
+        if (e > best_e) { best_e = e; best_at = at; }
+    }
+    for (w = 0; w < 3; w++) {
+        float clear, tau = yin_at(best_at + (uint32_t)w * W, W, tmin, tmax, &clear);
+        if (clear < 0.25f && tau > 0.0f) { notes[ok++] = 69.0f + 12.0f * pl_log2f((float)rate / tau / 440.0f); }
+    }
+    if (ok < 2) return 0;
+    if (ok == 3) {                                       /* the middle one */
+        float a = notes[0], b = notes[1], c = notes[2], m = a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b));
+        notes[0] = m;
+        if (pl_absf(a - m) > 0.5f && pl_absf(b - m) > 0.5f && pl_absf(c - m) > 0.5f) return 0;
+    } else if (pl_absf(notes[0] - notes[1]) > 0.5f) return 0;
+    *midi = notes[0];
+    return 1;
 }
 
 /* main loop, after a capture: trim the quiet end, the level up to full, the overview */

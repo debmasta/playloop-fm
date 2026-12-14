@@ -6,16 +6,17 @@
  *   CLOUD     K1..K4   the selected stream: POS SIZE DENSITY PITCH (EDIT held: SPRAY SCAN WIDTH LEVEL)
  *             SELECT   which stream (1..4)          ALGO  the room (EDIT: the wander)    PRESETS  the shape (EDIT: backwards)
  *             SEQ      the stream on the beat: DENSITY is then a division (EDIT+SEQ: a dice on the stream)
- *             PLAY     the cloud on / off           SCL   the stream on / off
+ *             PLAY     the cloud on / off           EDIT+SCL   the stream on / off
  *   FX        K1..K4   FILTER (left low-pass, right high-pass) RESO TIME FEEDBACK (EDIT: MIX TONE ROOM TEMPO)
  *   LFO       SELECT   LFO 1 / 2   K1..K4 RATE SHAPE DEPTH DEST (EDIT: K1 SYNC, K4 the stream it moves)   SEQ sync
  *   KEYS      K1..K4   ATTACK RELEASE MODE (TRANSPOSE, MONO, POLY) HOLD
+ *   SCALE     K1..K4   KEY SCALE SCATTER TUNE (EDIT: K1 the keys on the scale's degrees, K4 find the sound's note again)
  *   anywhere  FX freeze (held, or tapped: latched)   ARP the keys' mode   keys: the pitch (C4: as caught)
  *             OCT-/OCT+ the octave   SAVE   MIDI notes in (USB, the jack) play as the keys; a MIDI clock leads the tempo
  *   CATCH     REC      arm: the next sound from the cable is caught; REC again: stop
  *             K1       LO (long, 8 bit 32 kHz) or HI (short, 16 bit 44.1 kHz)     K2  hear the cable (monitor)
  *   BLUETOOTH SELECT the row, EDIT connect, FX power, SCL scan, SEQ hang up, ARP forget
- *   HOME the cloud, REC the catch, GLO FX then Bluetooth, LFO the LFOs, ENV the keys */
+ *   HOME the cloud, REC the catch, GLO FX then Bluetooth, LFO the LFOs, ENV the keys, SCL the scale */
 #include "nu.h"
 #include "pl_app.h"
 #include "pl_ui.h"
@@ -25,11 +26,11 @@
 
 uint8_t pl_leds[NLEDS];
 
-enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS };
+enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS, P_SCALE };
 static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct, lfo_sel;
 static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
 static char toast_s[40];
-static int freeze_latched;
+static int freeze_latched, want_detect;
 static float knob_flash[4];
 static int last_knob = -1;
 static uint32_t last_knob_at;
@@ -81,7 +82,7 @@ static int do_load(void)
     SND.q = (uint8_t)SV.q; SND.rate = SV.rate;
     g.u = SV.gain_bits; SND.gain = g.f;
     pl_memcpy(&NP, &SV.np, SV.np_size);  /* (a save from 0.1: the rest keeps its defaults) */
-    if (SV.np_size < sizeof(nu_params_t)) NP.keys = NP.gate ? K_MONO : K_TRANSPOSE;
+    if (SV.np_size <= (uint32_t)(uintptr_t)&((nu_params_t *)0)->keys) NP.keys = NP.gate ? K_MONO : K_TRANSPOSE;
     NP.keys_down = 0; NP.transpose = 0;
     SND.len = SV.len;
     nu_wave_dirty = 1;
@@ -92,6 +93,7 @@ void pl_app_init(float sample_rate, uint32_t ms)
 {
     nu_engine_init(sample_rate);
     if (!do_load()) nu_demo_sound();
+    else if (NP.det_note <= 0.0f) want_detect = 2;
     now = ms;
     plat_set_palette(1, 0);              /* AMBER: black on amber */
     plat_set_leds_level(1);
@@ -173,6 +175,17 @@ static void knob(int k, int d)
             if (k == 3) o->target = (uint8_t)cyc(o->target, d > 0 ? 1 : -1, NU_STREAMS + 1);
         }
         break;
+    case P_SCALE:
+        if (!edit2) {
+            if (k == 0) NP.key = (uint8_t)cyc(NP.key, d > 0 ? 1 : -1, 12);
+            if (k == 1) NP.scale = (uint8_t)pl_clampi(NP.scale + (d > 0 ? 1 : -1), 0, NU_SCALES - 1);
+            if (k == 2) NP.scatter = stepf(NP.scatter, d, 0.01f);
+            if (k == 3) NP.tune = pl_clampf((float)(int)(NP.tune * 10.0f + (NP.tune < 0.0f ? -0.5f : 0.5f)) * 0.1f + (float)d * (d > 2 || d < -2 ? 0.5f : 0.1f), -24.0f, 24.0f);
+        } else {
+            if (k == 0) NP.keymap = d > 0;
+            if (k == 3) want_detect = d > 0 ? 1 : -1;
+        }
+        break;
     case P_KEYS:
         if (k == 0) NP.attack = stepf(NP.attack, d, 0.01f);
         if (k == 1) NP.release = stepf(NP.release, d, 0.01f);
@@ -180,6 +193,30 @@ static void knob(int k, int d)
         if (k == 3) { NP.hold = d > 0; if (!NP.hold) held_n = 0; }
         break;
     default: break;
+    }
+}
+
+static void note_name(int semis, char *b, int cap);
+/* the sound's note: found, the tune brings it onto the nearest C (a key's note is then the note heard); -1: as caught */
+static void do_detect(void)
+{
+    float m;
+    char b[40], n[8];
+    int w = want_detect;
+    want_detect = 0;
+    if (w < 0) { NP.tune = 0.0f; toast("tune 0: as caught"); return; }
+    if (w == 2) { if (nu_detect(&m)) NP.det_note = m; return; }   /* (a save from before 0.3: its note shown, its tune kept) */
+    if (!nu_detect(&m)) { NP.det_note = 0.0f; toast("no clear note: tune by hand"); return; }
+    {
+        float t = 60.0f - m;
+        int c = (int)pl_floorf(m * 100.0f + 0.5f) % 100;
+        t -= 12.0f * pl_floorf(t / 12.0f + 0.5f);
+        NP.det_note = m;
+        NP.tune = t;
+        if (c >= 50) c -= 100;
+        note_name((int)pl_floorf(m + 0.5f) - 60, n, sizeof n);
+        g_fmt(b, sizeof b, "%s %+dc: tuned", n, c);
+        toast(b);
     }
 }
 
@@ -268,6 +305,7 @@ static void controls(const pl_input_t *in)
     if (pressed(in, B_GLO)) page = page == P_FX ? P_BT : page == P_BT ? P_CLOUD : P_FX;
     if (pressed(in, B_LFO)) page = page == P_LFO ? P_CLOUD : P_LFO;
     if (pressed(in, B_ENV)) page = page == P_KEYS ? P_CLOUD : P_KEYS;
+    if (page != P_BT && !held(in, B_EDIT) && pressed(in, B_SCL)) page = page == P_SCALE ? P_CLOUD : P_SCALE;
     if (pressed(in, B_REC)) {
         if (page != P_CATCH) { page = P_CATCH; }
         else if (nu_capture_state() == CAP_IDLE) nu_capture_arm(cap_q);
@@ -291,7 +329,7 @@ static void controls(const pl_input_t *in)
             if (page == P_CLOUD && edit2) NP.st[sel].rev = stepf(NP.st[sel].rev, in->enc[E_PRESETS], 0.05f);
             else NP.shape = stepf(NP.shape, in->enc[E_PRESETS], 0.05f);
         }
-        if (pressed(in, B_SCL)) NP.st[sel].on = !NP.st[sel].on;
+        if (edit2 && pressed(in, B_SCL)) { NP.st[sel].on = !NP.st[sel].on; toast(NP.st[sel].on ? "stream on" : "stream off"); }
         if (pressed(in, B_SEQ)) {
             if (page == P_LFO) { nu_lfo_t *o = &NP.lfo[lfo_sel]; o->sync = !o->sync; if (o->sync) o->rate = steps(o->rate, 0, 10); toast(o->sync ? "LFO on the beat" : "LFO free"); }
             else if (edit2) { dice(&NP.st[sel]); toast("dice"); }
@@ -318,7 +356,7 @@ static void controls(const pl_input_t *in)
     /* the keys (C4, key 7: as caught) */
     for (i = 0; i < NKEYS; i++) {
         uint32_t b = 1u << i;
-        if ((keys & b) && !(prev_keys & b)) key_down(i, i - 7 + 12 * oct);
+        if ((keys & b) && !(prev_keys & b)) key_down(i, (NP.keymap ? nu_scale_degree(i - 7) : i - 7) + 12 * oct);
         if (!(keys & b) && (prev_keys & b)) key_up(i);
     }
     if (!NP.hold && !keys) {                             /* (MIDI notes stay until their note off) */
@@ -693,6 +731,51 @@ static void draw_keys(void)
     knob_panel("THE KEYS", N1, v, f, bp, "ARP: the mode   ENV: the cloud");
 }
 
+/* SCALE: an octave of keys from the tonic, the scale's lit, the grains playing on them; the sound's note */
+static void draw_scale(void)
+{
+    static const char *const N1[4] = {"KEY", "SCALE", "SPREAD", "TUNE"}, *const N2[4] = {"KEYMAP", "", "", "FIND"};
+    static const uint8_t BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
+    static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    char v[4][12], b[32];
+    float f[4];
+    uint8_t bp[4] = {0, 0, 0, 1}, cnt[12];
+    uint16_t m = nu_scale_mask(NP.scale);
+    int i, x0 = 6, kw = 19;
+    top_line("NUAGE  SCALE");
+    nu_pc_counts(cnt);
+    for (i = 0; i < 12; i++) {                           /* C..B, as columns: tall white, short black */
+        int pc = i, in = (m >> ((pc - NP.key + 12) % 12)) & 1u, x = x0 + i * kw, top = Y_WAVE + 4, h = BLACK[pc] ? 46 : 66;
+        g_rect(x, top, kw - 2, h, C_INK);
+        if (in) overlay(x + 1, top + 1, kw - 4, h - 2);
+        if (cnt[pc]) g_disc(x + kw / 2 - 1, top + h - 8, cnt[pc] > 3 ? 5 : 2 + cnt[pc] / 2, C_INK);
+        if (pc == NP.key) g_fill(x, Y_WAVE + 72, kw - 2, 3, C_INK);
+        g_text_c(NN[pc], x + kw / 2 - 1, Y_WAVE + 78, C_INK);
+    }
+    if (NP.det_note > 0.0f) {
+        int c = (int)pl_floorf(NP.det_note * 100.0f + 0.5f) % 100;
+        char n[8];
+        if (c >= 50) c -= 100;
+        note_name((int)pl_floorf(NP.det_note + 0.5f) - 60, n, sizeof n);
+        g_fmt(b, sizeof b, "SOUND %s %+dC", n, c);
+    } else g_fmt(b, sizeof b, "SOUND: NOTE NOT FOUND");
+    g_caps(b, 6, Y_LANE + 6, 2, C_INK);
+    g_fmt(b, sizeof b, "%s%s", NP.keymap ? "KEYS ON THE SCALE  " : "", NP.scale ? "" : "NO SCALE");
+    g_text(b, 6, Y_LANE + 26, C_INK);
+    if (!edit2) {
+        f[0] = (float)NP.key / 11.0f; f[1] = (float)NP.scale / (float)(NU_SCALES - 1); f[2] = NP.scatter; f[3] = (NP.tune + 12.0f) / 24.0f;
+        g_fmt(v[0], 12, "%s", NN[NP.key]); g_fmt(v[1], 12, "%s", nu_scale_name(NP.scale));
+        g_fmt(v[2], 12, "%d", (int)(NP.scatter * 100.0f + 0.5f));
+        g_fmt(v[3], 12, "%s%d.%d", NP.tune < 0.0f ? "-" : "+", (int)pl_absf(NP.tune), (int)(pl_absf(NP.tune) * 10.0f + 0.5f) % 10);
+    } else {
+        for (i = 0; i < 4; i++) { v[i][0] = 0; f[i] = 0.0f; }
+        bp[3] = 0;
+        f[0] = NP.keymap ? 1.0f : 0.0f;
+        g_fmt(v[0], 12, "%s", NP.keymap ? "ON" : "OFF"); g_fmt(v[3], 12, "> <");
+    }
+    knob_panel(edit2 ? "EDIT+K4: > FIND  < 0" : "THE SCALE", edit2 ? N2 : N1, v, f, bp, "SCL: back   EDIT+SCL: stream off");
+}
+
 static void draw_bt(void)
 {
     char name[18], b[32];
@@ -720,7 +803,7 @@ static void leds(void)
     pl_leds[B_PLAY] = NP.running ? LED_ON : LED_GLOW;
     pl_leds[B_REC] = nu_capture_state() == CAP_REC ? LED_ON : nu_capture_state() == CAP_ARMED ? LED_BREATH : LED_GLOW;
     pl_leds[B_FX] = NP.freeze ? LED_ON : LED_GLOW;
-    pl_leds[B_SCL] = NP.st[sel].on ? LED_ON : LED_GLOW;
+    pl_leds[B_SCL] = page == P_SCALE ? LED_ON : NP.scale ? LED_MID : LED_GLOW;
     pl_leds[B_ENV] = page == P_KEYS ? LED_ON : LED_GLOW;
     pl_leds[B_LFO] = page == P_LFO ? LED_ON : (NP.lfo[0].dest || NP.lfo[1].dest) ? LED_MID : LED_GLOW;
     pl_leds[B_ARP] = NP.keys == K_POLY ? LED_BREATH : NP.keys == K_MONO ? LED_ON : LED_GLOW;
@@ -739,7 +822,9 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     controls(in);
     prev_buttons = in->buttons;
     if (nu_wave_dirty) {
+        int fresh = page == P_CATCH;
         nu_wave_build();
+        if (fresh && SND.len > 256u) want_detect = 1;
         if (page == P_CATCH && SND.len > 256u && nu_capture_state() == CAP_IDLE) { page = P_CLOUD; toast("caught"); }
     }
     g_noclip();
@@ -751,6 +836,7 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     else if (page == P_FX) draw_fx();
     else if (page == P_LFO) draw_lfo();
     else if (page == P_KEYS) draw_keys();
+    else if (page == P_SCALE) draw_scale();
     else draw_bt();
     if (now < toast_until) {
         int w = g_text_w(toast_s) + 16;
@@ -759,5 +845,6 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
     }
     leds();
     (void)knob_flash;
-    if (save_pending && --save_pending == 0) do_save();   /* (two frames: "saving..." is on the screen first) */
+    if (save_pending && --save_pending == 0) do_save();
+    if (want_detect) do_detect();   /* (two frames: "saving..." is on the screen first) */
 }
