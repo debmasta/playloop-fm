@@ -139,7 +139,8 @@ int plat_bta_row(int r, char *name);     /* name: 17 bytes -> 1 remembered, 2 fo
 int plat_bta_connect(int r);             /* 0 connecting, -1 nothing there */
 int plat_bta_connect_upd(int r);
 int plat_bta_log(int i, char *out, int cap);   /* NUAGE: the Bluetooth stack's last lines (0 the newest) */
-int plat_battery(void);                  /* NUAGE: the battery, 0..100 %, -1 unknown */
+int plat_battery(void);
+int plat_battery_raw(void);              /* NUAGE: the ADC's count, for its calibration */                  /* NUAGE: the battery, 0..100 %, -1 unknown */
 int plat_usb_power(void);                /* NUAGE: USB plugged in to a host */         /* NUAGE: the update link to a phone */
 void plat_bta_hangup(void);
 int plat_bta_forget(int r);              /* a remembered row: 0 forgotten */

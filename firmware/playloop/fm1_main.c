@@ -688,20 +688,22 @@ static void leds_out(void)
 static pl_input_t inp;
 static int32_t pot_sm = 800 * 16;
 
-/* the battery (NUAGE): PB1's divider on the ADC (fm1_adc.h channel 3), slow; Optimist's estimate (op_project.c): 6.452 mV
- * a count, a 1 : 2 divider and a 3.3 V reference assumed, the usual Li-ion curve. USB plugged in to a host: shown as power */
+/* the battery (NUAGE): PB1's divider on the ADC (fm1_adc.h channel 3), slow. Its counts onto a charge through the stock
+ * firmware's own marks (SLOOP's 3 bars at 531 / 561 / 591 counts, as Optimist's op_project.c has them): 505 empty, 531 a
+ * fifth, 561 near half, 591 three quarters, 615 full. Not measured on a cell: the count is shown on the Bluetooth page */
 static int32_t batt_raw;
+int plat_battery_raw(void) { return (int)batt_raw; }
 int plat_battery(void)                       /* 0..100 %, -1 not read yet */
 {
-    static const uint16_t MV[7] = {3300, 3500, 3700, 3800, 3900, 4000, 4150};
-    static const uint8_t PC[7] = {0, 8, 40, 60, 75, 88, 100};
-    uint32_t mv, i;
+    static const uint16_t RAW[5] = {505, 531, 561, 591, 615};
+    static const uint8_t PC[5] = {0, 20, 45, 75, 100};
+    uint32_t r, i;
     if (batt_raw <= 0) return -1;
-    mv = (uint32_t)batt_raw * 6452u / 1000u;
-    if (mv <= MV[0]) return 0;
-    for (i = 1; i < 7u; i++)
-        if (mv < MV[i])
-            return PC[i - 1u] + (int)((mv - MV[i - 1u]) * (uint32_t)(PC[i] - PC[i - 1u]) / (uint32_t)(MV[i] - MV[i - 1u]));
+    r = (uint32_t)batt_raw;
+    if (r <= RAW[0]) return 0;
+    for (i = 1; i < 5u; i++)
+        if (r < RAW[i])
+            return PC[i - 1u] + (int)((r - RAW[i - 1u]) * (uint32_t)(PC[i] - PC[i - 1u]) / (uint32_t)(RAW[i] - RAW[i - 1u]));
     return 100;
 }
 int plat_usb_power(void) { return usb.config != 0 && !usb.suspended; }   /* (a host there: its frame number moves) */

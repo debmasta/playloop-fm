@@ -481,17 +481,17 @@ static void top_line(const char *title)
     }
     g_fmt(b, sizeof b, "%d%%", (int)(nu_engine_load() * 100.0f));
     g_text_r(b, GW - 28, 2, C_PAPER);
-    {   /* the battery: an outline, its charge as a fill (a few px: a low one blinks), a bolt on USB */
-        int p = plat_battery(), x = GW - 88, y = 4, w = 18, f;
-        g_rect(x, y, w, 9, C_PAPER);
-        g_fill(x + w, y + 3, 2, 3, C_PAPER);
-        if (plat_usb_power()) {
-            g_fill(x + 7, y + 2, 2, 3, C_PAPER); g_fill(x + 9, y + 4, 2, 3, C_PAPER);
-        } else if (p >= 0) {
-            f = (w - 4) * p / 100;
-            if (f < 1) f = 1;
-            if (p > 10 || (now / 500u) & 1u) g_fill(x + 2, y + 2, f, 5, C_PAPER);
+    {   /* the battery: its charge in figures ("USB" plugged in to a host) */
+        int p = plat_battery();
+        if (plat_usb_power()) g_fmt(b, sizeof b, "USB");
+        else if (p >= 0) g_fmt(b, sizeof b, "%d%%", p);
+        else b[0] = 0;
+        if (b[0]) {                                       /* (a plain outline before it: the battery's figure, not the load's) */
+            int x = GW - 62 - g_text_w(b) - 18;
+            g_rect(x, 4, 13, 8, C_PAPER);
+            g_fill(x + 13, 6, 2, 4, C_PAPER);
         }
+        g_text_r(b, GW - 62, 2, C_PAPER);
     }
 }
 
@@ -874,6 +874,8 @@ static void draw_bt(void)
     if (!plat_bta_avail()) { g_text("no Bluetooth in this build", 6, 40, C_INK); return; }
     g_fmt(b, sizeof b, "%s  %s", plat_bta_on() ? "ON" : "OFF", plat_bta_status());
     g_caps(b, 6, 26, 2, C_INK);
+    g_fmt(b, sizeof b, "bat %d", plat_battery_raw());
+    g_text_r(b, GW - 6, 30, C_INK);
     if (bt_log) {                                         /* the stack's last lines, the newest at the top */
         char l[44];
         for (r = 0; r < 12 && plat_bta_log(r, l, sizeof l); r++) g_text(l, 2, 46 + r * 14, C_INK);
@@ -888,7 +890,7 @@ static void draw_bt(void)
         g_text(b, 8, y, r == bt_row ? C_PAPER : C_INK);
     }
     if (!rows) g_text("SCL: look for headphones", 6, 60, C_INK);
-    g_text("FX power  SCL scan  EDIT connect", 6, 206, C_INK);
+    g_text("FX power  SEL scan  EDIT connect", 6, 206, C_INK);
     g_text("SEQ hang up  ARP forget  (* known)", 6, 220, C_INK);
     g_text("PLAY: update link (phone)", 6, 192, C_INK);
 }
