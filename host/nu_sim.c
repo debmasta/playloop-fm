@@ -34,8 +34,9 @@ static void shot(const char *fn)
     FILE *f = fopen(fn, "wb"); int x, y;
     fprintf(f, "P6 %d %d 255\n", GW, GH);
     for (y = 0; y < GH; y++) for (x = 0; x < GW; x++) {
-        int on = (g_fb[y * GSTRIDE + x / 8] >> (7 - x % 8)) & 1;
-        unsigned char c[3] = {on ? 20 : 255, on ? 12 : 196, on ? 0 : 0};
+        int on = (g_fb[y * GSTRIDE + x / 8] >> (7 - x % 8)) & 1, on2 = (g_fb2[y * GSTRIDE + x / 8] >> (7 - x % 8)) & 1;
+        unsigned short v = g_color_on ? g_band_pal[y / 8][on | on2 << 1] : (on ? 0 : 0xFE20);
+        unsigned char c[3] = {(unsigned char)((v >> 11) << 3), (unsigned char)(((v >> 5) & 63) << 2), (unsigned char)((v & 31) << 3)};
         fwrite(c, 1, 3, f);
     }
     fclose(f);

@@ -156,22 +156,45 @@ static void controls(const pl_input_t *in)
 }
 
 /* ---------------------------------------------------------------- the screen */
-static void bar(int x, int y, int w, float v)        /* a 0..1 bar */
+
+#define RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+/* the screen's zones (8-row bands): plane bits 00 paper, 01 ink, 10 the overlay, 11 ink over it */
+enum { Z_TOP_END = 2, Z_WAVE_END = 14, Z_LANE_END = 19 };   /* bands 0-1 the bar, 2-13 the sound, 14-18 the lanes, 19-29 below */
+#define Y_WAVE 16
+#define H_WAVE 96
+#define Y_LANE 112
+#define Y_LOW 152
+static void zones(void)
+{
+    int b;
+    for (b = 0; b < GH / 8; b++) {
+        uint16_t *p = g_band_pal[b];
+        if (b < Z_TOP_END) { p[0] = RGB(248, 232, 238); p[1] = RGB(24, 18, 22); p[2] = RGB(90, 80, 96); p[3] = RGB(24, 18, 22); }
+        else if (b < Z_WAVE_END) { p[0] = RGB(247, 214, 224); p[1] = RGB(27, 20, 23); p[2] = RGB(200, 196, 218); p[3] = RGB(27, 20, 23); }
+        else if (b < Z_LANE_END) { p[0] = RGB(240, 200, 214); p[1] = RGB(58, 37, 48); p[2] = RGB(200, 196, 218); p[3] = RGB(58, 37, 48); }
+        else { p[0] = RGB(211, 230, 243); p[1] = RGB(27, 36, 48); p[2] = RGB(242, 184, 203); p[3] = RGB(27, 36, 48); }
+    }
+    g_color_on = 1;
+}
+static void overlay(int x, int y, int w, int h)      /* the translucent grey-blue (plane 2) */
+{
+    g_plane(1);
+    if (w > 0) g_fill(x, y, w, h, C_INK);
+    g_plane(0);
+}
+
+/* a 0..1 bar: its frame in ink, its fill in the zone's accent (plane 2) */
+static void bar(int x, int y, int w, float v)
 {
     g_rect(x, y, w, 6, C_INK);
-    g_fill(x + 1, y + 1, (int)((float)(w - 2) * pl_clampf(v, 0.0f, 1.0f)), 4, C_INK);
+    overlay(x + 1, y + 1, (int)((float)(w - 2) * pl_clampf(v, 0.0f, 1.0f)), 4);
 }
 
 static void top_line(const char *title)
 {
     char b[24];
-    g_fill(0, 0, GW, 18, C_INK);
-    g_caps(title, 6, 3, 2, C_PAPER);
-    {
-        int st = plat_bta_state();
-        const char *bt = st >= 5 ? "BT" : st > 0 ? "bt" : "";
-        g_text_r(bt, GW - 6, 3, C_PAPER);
-    }
+    g_fill(0, 0, GW, 16, C_INK);
+    g_caps(title, 6, 2, 2, C_PAPER);
 #ifdef PL_FM1
     {   /* the test's canary (fm1_main.c): a write under the noinit, where it landed and what */
         extern volatile uint32_t nu_can_n, nu_can_addr, nu_can_val;
@@ -185,14 +208,19 @@ static void top_line(const char *title)
             c[6] = ' ';
             for (i = 0; i < 8; i++) c[7 + i] = H[(v >> (28 - 4 * i)) & 15u];
             c[15] = 0;
-            g_fill(0, 0, GW, 18, C_INK);
-            g_caps(c, 6, 3, 2, C_PAPER);
+            g_fill(0, 0, GW, 16, C_INK);
+            g_caps(c, 6, 2, 2, C_PAPER);
             return;
         }
     }
 #endif
+    {
+        int st = plat_bta_state();
+        const char *bt = st >= 5 ? "BT" : st > 0 ? "bt" : "";
+        g_text_r(bt, GW - 6, 2, C_PAPER);
+    }
     g_fmt(b, sizeof b, "%d%%", (int)(nu_engine_load() * 100.0f));
-    g_text_r(b, GW - 28, 3, C_PAPER);
+    g_text_r(b, GW - 28, 2, C_PAPER);
 }
 
 static void draw_wave(int x0, int y0, int h)
@@ -206,56 +234,70 @@ static void draw_wave(int x0, int y0, int h)
     }
 }
 
+static float grain_frac(const nu_stream_t *p)        /* a grain's length, as a part of the sound */
+{
+    float dur = 0.008f * pl_powf(125.0f, p->size), sp = (float)SND.rate * pl_exp2f((float)p->pitch / 12.0f);
+    return SND.len > 1u ? dur * sp / (float)SND.len : 0.0f;
+}
+
 static void draw_cloud(void)
 {
     static const char *const NAMES1[4] = {"POS", "SIZE", "DENS", "PITCH"}, *const NAMES2[4] = {"SPRAY", "SCAN", "WIDTH", "LEVEL"};
-    const int wx = 4, wy = 24, wh = 92;
+    const int wx = 4;
     int s, i, n;
     float gp[NU_GRAINS];
     uint8_t gs[NU_GRAINS];
     char b[24];
     nu_stream_t *cur = &NP.st[sel];
     top_line(NP.freeze ? "NUAGE  FROZEN" : NP.running ? "NUAGE" : "NUAGE  STOPPED");
-    draw_wave(wx, wy, wh);
-    /* the four lanes under the sound: each stream's spray around its head */
+    /* the selected stream's reach over the sound: from its spray's start to its last grain's end, translucent */
+    if (SND.len > 1u && cur->on && cur->level > 0.0f) {
+        float h = nu_stream_head(sel), lo = h - cur->spray * 0.5f, w = cur->spray + grain_frac(cur);
+        int x0 = wx + (int)(lo * (float)NU_WAVE_W), ww = (int)(w * (float)NU_WAVE_W) + 1;
+        if (ww > NU_WAVE_W) ww = NU_WAVE_W;
+        if (x0 < wx) { overlay(wx + NU_WAVE_W - (wx - x0), Y_WAVE + 2, wx - x0, H_WAVE - 4); ww -= wx - x0; x0 = wx; }
+        if (x0 + ww > wx + NU_WAVE_W) { overlay(wx, Y_WAVE + 2, x0 + ww - (wx + NU_WAVE_W), H_WAVE - 4); ww = wx + NU_WAVE_W - x0; }
+        overlay(x0, Y_WAVE + 2, ww, H_WAVE - 4);
+    }
+    draw_wave(wx, Y_WAVE + 4, H_WAVE - 8);
+    /* the live grains: black dots on the sound, a row per stream */
+    n = nu_grain_dots(gp, gs, NU_GRAINS);
+    for (i = 0; i < n; i++) {
+        int x = wx + (int)(gp[i] * (float)NU_WAVE_W), y = Y_WAVE + 10 + gs[i] * 24;
+        g_disc(x, y, 2, C_INK);
+    }
+    /* the lanes, in the pink: each stream's spray around its head */
     for (s = 0; s < NU_STREAMS; s++) {
         const nu_stream_t *p = &NP.st[s];
-        int y = wy + wh + 4 + s * 9, hx = wx + (int)(nu_stream_head(s) * (float)NU_WAVE_W);
+        int y = Y_LANE + 4 + s * 9, hx = wx + (int)(nu_stream_head(s) * (float)NU_WAVE_W);
         int sw = (int)(p->spray * (float)NU_WAVE_W);
         if (s == sel) g_fill(0, y - 1, 3, 8, C_INK);
         g_rect(wx, y, NU_WAVE_W, 7, C_INK);
         if (!p->on || p->level <= 0.0f) { g_dither(wx + 1, y + 1, NU_WAVE_W - 2, 5); continue; }
-        if (sw > 0) g_fill(pl_clampi(hx - sw / 2, wx, wx + NU_WAVE_W - 1), y + 2, pl_mini(sw, NU_WAVE_W), 3, C_INK);
+        if (sw > 0) overlay(pl_clampi(hx - sw / 2, wx + 1, wx + NU_WAVE_W - 2), y + 1, pl_mini(sw, NU_WAVE_W - 2), 5);
         g_fill(hx - 1, y - 1, 3, 9, C_INK);
-        g_fill(hx - 2, wy, 1, wh, s == sel ? C_INK : C_XOR);         /* the head over the sound */
     }
-    /* the live grains: dots on the sound */
-    n = nu_grain_dots(gp, gs, NU_GRAINS);
-    for (i = 0; i < n; i++) {
-        int x = wx + (int)(gp[i] * (float)NU_WAVE_W), y = wy + 6 + gs[i] * 20;
-        g_disc(x, y, 2, C_XOR);
-    }
-    /* the selected stream */
+    /* below, in the blue: the selected stream */
     g_fmt(b, sizeof b, "STREAM %d%s", sel + 1, cur->on ? "" : "  OFF");
-    g_caps(b, 6, 156, 2, C_INK);
+    g_caps(b, 6, Y_LOW + 4, 2, C_INK);
     g_fmt(b, sizeof b, "%s%s", cur->rev > 0.0f ? "<<  " : "", cur->drift > 0.0f ? "~" : "");
-    g_text_r(b, GW - 6, 160, C_INK);
+    g_text_r(b, GW - 6, Y_LOW + 6, C_INK);
     for (i = 0; i < 4; i++) {
         int x = 4 + i * 59;
         float v;
         const char *nm = edit2 ? NAMES2[i] : NAMES1[i];
         if (!edit2) v = i == 0 ? cur->pos : i == 1 ? cur->size : i == 2 ? cur->dens : ((float)cur->pitch + 24.0f) / 48.0f;
         else v = i == 0 ? cur->spray : i == 1 ? (cur->scan + 1.0f) * 0.5f : i == 2 ? cur->pan : cur->level;
-        g_text(nm, x, 182, C_INK);
+        g_text(nm, x, Y_LOW + 26, C_INK);
         if (!edit2 && i == 3) g_fmt(b, sizeof b, "%+d", cur->pitch);
         else if (edit2 && i == 1) g_fmt(b, sizeof b, "%+d", (int)(cur->scan * 100.0f));
         else g_fmt(b, sizeof b, "%d", (int)(v * 100.0f + 0.5f));
-        g_caps(b, x, 196, 2, C_INK);
-        bar(x, 216, 54, v);
-        if (last_knob == i && now - last_knob_at < 600u) g_rect(x - 2, 179, 58, 46, C_INK);
+        g_caps(b, x, Y_LOW + 40, 2, C_INK);
+        bar(x, Y_LOW + 60, 54, v);
+        if (last_knob == i && now - last_knob_at < 600u) g_rect(x - 2, Y_LOW + 23, 58, 46, C_INK);
     }
     g_fmt(b, sizeof b, "ROOM %d  SHAPE %d%s", (int)(NP.room * 100.0f), (int)(NP.shape * 100.0f), NP.gate ? "  GATE" : "");
-    g_text(b, 4, 228, C_INK);
+    g_text(b, 4, Y_LOW + 74, C_INK);
 }
 
 static void draw_catch(void)
@@ -344,6 +386,8 @@ void pl_app_frame(const pl_input_t *in, uint32_t ms)
         if (page == P_CATCH && SND.len > 256u && nu_capture_state() == CAP_IDLE) { page = P_CLOUD; toast("caught"); }
     }
     g_noclip();
+    zones();
+    g_plane(1); g_clear(C_PAPER); g_plane(0);
     g_clear(C_PAPER);
     if (page == P_CLOUD) draw_cloud();
     else if (page == P_CATCH) draw_catch();

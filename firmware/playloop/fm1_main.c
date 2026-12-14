@@ -205,6 +205,9 @@ extern void isr_timer5(void);
  * only the changed boxes go out; while one box's DMA runs the next is converted. */
 #define BAND 8
 static uint8_t fb_shown[GH * GSTRIDE];          /* (RAM: the pool is the big buffers') */
+static uint8_t fb2_shown[GH * GSTRIDE] __attribute__((section(".pool"), aligned(4)));   /* NUAGE: the colour plane as shown */
+static uint16_t pal_shown[GH / 8][4];         /* NUAGE: each band's colours as shown */
+static uint8_t color_shown;
 static uint16_t strip[2][GW * BAND] PL_POOL;
 static uint8_t lcd_busy;
 static uint8_t lcd_small[8];
@@ -280,6 +283,20 @@ static void q_convert(uint32_t k)            /* box k into the free strip */
 {
     uint16_t ink = swap16(pal_ink), paper = swap16(pal_paper), *px = strip[q_sb];
     uint32_t y0 = q_band[k] * BAND, y, c, x;
+    if (color_shown) {                       /* NUAGE: two planes, the band's four colours */
+        for (y = y0; y < y0 + BAND; y++) {
+            const uint8_t *a = &fb_shown[y * GSTRIDE], *b2 = &fb2_shown[y * GSTRIDE];
+            const uint16_t *pl = pal_shown[y >> 3];
+            uint16_t cs[4];
+            cs[0] = swap16(pl[0]); cs[1] = swap16(pl[1]); cs[2] = swap16(pl[2]); cs[3] = swap16(pl[3]);
+            for (c = q_c0[k]; c <= q_c1[k]; c++) {
+                uint8_t v = a[c], w = b2[c];
+                for (x = 0; x < 8u; x++) *px++ = cs[((v >> (7u - x)) & 1u) | (((w >> (7u - x)) & 1u) << 1)];
+            }
+        }
+        q_ready = 1;
+        return;
+    }
     for (y = y0; y < y0 + BAND; y++) {
         const uint8_t *a = &fb_shown[y * GSTRIDE];
         for (c = q_c0[k]; c <= q_c1[k]; c++) {
@@ -327,13 +344,19 @@ static void lcd_begin(void)                  /* the canvas is a finished frame: 
     uint32_t band;
     lcd_drain();
     q_n = q_at = q_ready = 0;
+    if (g_color_on != color_shown) { color_shown = g_color_on; lcd_full = 1; }
+    if (color_shown) {                       /* NUAGE: a band whose colours changed goes out whole */
+        uint32_t i, j;
+        for (i = 0; i < GH / 8u; i++) for (j = 0; j < 4u; j++) if (pal_shown[i][j] != g_band_pal[i][j]) { lcd_full = 1; }
+        if (lcd_full) for (i = 0; i < GH / 8u; i++) for (j = 0; j < 4u; j++) pal_shown[i][j] = g_band_pal[i][j];
+    }
     for (band = 0; band < GH / BAND; band++) {
         uint32_t y0 = band * BAND, y, c0 = GSTRIDE, c1 = 0, c;
         for (y = y0; y < y0 + BAND; y++) {
             const uint8_t *a = &g_fb[y * GSTRIDE], *b = &fb_shown[y * GSTRIDE];
             uint32_t r0 = GSTRIDE, r1 = 0;
             for (c = 0; c < GSTRIDE; c++)
-                if (lcd_full || a[c] != b[c]) {
+                if (lcd_full || a[c] != b[c] || (color_shown && g_fb2[y * GSTRIDE + c] != fb2_shown[y * GSTRIDE + c])) {
                     if (c < r0) r0 = c;
                     if (c > r1) r1 = c;
                 }
@@ -345,7 +368,7 @@ static void lcd_begin(void)                  /* the canvas is a finished frame: 
         }
         if (c0 > c1) continue;
         for (y = y0; y < y0 + BAND; y++)
-            for (c = c0; c <= c1; c++) fb_shown[y * GSTRIDE + c] = g_fb[y * GSTRIDE + c];
+            for (c = c0; c <= c1; c++) { fb_shown[y * GSTRIDE + c] = g_fb[y * GSTRIDE + c]; fb2_shown[y * GSTRIDE + c] = g_fb2[y * GSTRIDE + c]; }
         q_band[q_n] = (uint8_t)band; q_c0[q_n] = (uint8_t)c0; q_c1[q_n] = (uint8_t)c1; q_n++;
     }
     lcd_full = 0;
@@ -1058,6 +1081,8 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
     gb_loop_ok = 0;                          /* (no Bluetooth work from the screen's drawing here) */
 #endif
     fm1_audio_stop();
+    g_color_on = 0;                          /* (NUAGE: two colours, as before) */
+    g_plane(0);
     g_noclip();
     g_clear(C_INK);
     g_caps("NUAGE CRASH", 8, 8, 3, C_PAPER);

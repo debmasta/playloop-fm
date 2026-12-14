@@ -13,6 +13,10 @@
 enum { C_PAPER = 0, C_INK = 1, C_XOR = 2 };
 
 extern uint8_t g_fb[GH * GSTRIDE];
+extern uint8_t g_fb2[GH * GSTRIDE];          /* NUAGE: colour */
+extern uint16_t g_band_pal[GH / 8][4];
+extern uint8_t g_color_on;
+void g_plane(int p);                          /* 0: g_fb (the default), 1: g_fb2: where the drawing goes */
 
 void g_clip(int x, int y, int w, int h);
 void g_noclip(void);

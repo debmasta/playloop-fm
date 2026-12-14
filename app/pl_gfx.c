@@ -6,6 +6,11 @@
 #include "pl_font_roobert.h"
 
 uint8_t g_fb[GH * GSTRIDE] PL_POOL __attribute__((aligned(16)));   /* (16: a host compiler assumes it for big arrays) */
+uint8_t g_fb2[GH * GSTRIDE] PL_POOL __attribute__((aligned(16)));  /* NUAGE: the second plane (colour: 2 bits a pixel) */
+uint16_t g_band_pal[GH / 8][4];          /* NUAGE: per 8-row band, the colours of plane bits 00 01 10 11 (RGB565) */
+uint8_t g_color_on;                      /* NUAGE: the panel shows the two planes through g_band_pal */
+static uint8_t *g_cur = g_fb;
+void g_plane(int p) { g_cur = p ? g_fb2 : g_fb; }
 static int cx0, cy0, cx1 = GW, cy1 = GH;            /* clip: [cx0, cx1) x [cy0, cy1) */
 
 void g_clip(int x, int y, int w, int h)
@@ -17,13 +22,13 @@ void g_clip(int x, int y, int w, int h)
 }
 void g_noclip(void) { cx0 = cy0 = 0; cx1 = GW; cy1 = GH; }
 
-void g_clear(int c) { pl_memset(g_fb, c ? 0xFF : 0x00, sizeof g_fb); }
+void g_clear(int c) { pl_memset(g_cur, c ? 0xFF : 0x00, sizeof g_fb); }
 
 static inline void px(int x, int y, int c)
 {
     uint8_t *b, m;
     if (x < cx0 || x >= cx1 || y < cy0 || y >= cy1) return;
-    b = &g_fb[y * GSTRIDE + (x >> 3)];
+    b = &g_cur[y * GSTRIDE + (x >> 3)];
     m = (uint8_t)(0x80u >> (x & 7));
     if (c == C_INK) *b |= m;
     else if (c == C_PAPER) *b &= (uint8_t)~m;
@@ -40,7 +45,7 @@ static void span(int y, int x0, int x1, int c, uint8_t pat)
     if (x0 < cx0) x0 = cx0;
     if (x1 > cx1) x1 = cx1;
     if (x0 >= x1) return;
-    row = &g_fb[y * GSTRIDE];
+    row = &g_cur[y * GSTRIDE];
     x = x0;
     while (x < x1) {
         int bi = x >> 3, b0 = x & 7, n = 8 - b0;
