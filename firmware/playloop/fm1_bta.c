@@ -33,11 +33,61 @@
 #define SY_TPS_Q8 (24000000u * 256u / 44100u)   /* TIMER4 ticks a sample, Q8 (bt_acl.c's latency figure) */
 #define BTA_REV "BTA1"
 
-/* no console: the stack's prints compile to nothing; its option parser's two helpers */
-static void con_puts(const char *s) { (void)s; }
-static void con_putc(char c) { (void)c; }
-static void con_hex(uint32_t v, uint32_t n) { (void)v, (void)n; }
-static void con_dec(uint32_t v) { (void)v; }
+/* no console: the stack's prints kept in a little ring of their last lines (NUAGE: shown on the Bluetooth page,
+ * EDIT held; "btpage: " and the like left out); its option parser's two helpers */
+#define CON_LINES 10u
+#define CON_W 40u
+static char con_ring[CON_LINES][CON_W], con_cur[CON_W];
+static uint32_t con_n, con_w;
+static void con_putc(char c)
+{
+    if (c == '\r')
+        return;
+    if (c == '\n') {
+        uint32_t i;
+        if (!con_n)
+            return;
+        for (i = 0; i < CON_W; i++)
+            con_ring[con_w % CON_LINES][i] = i < con_n ? con_cur[i] : 0;
+        con_ring[con_w % CON_LINES][CON_W - 1u] = 0;
+        con_w++;
+        con_n = 0;
+        return;
+    }
+    if (c == ':' && con_n >= 3u && con_n <= 7u && con_cur[0] == 'b' && con_cur[1] == 't') {
+        con_n = 0;                               /* ("btpage:", "bti:" and the like: the prefix dropped) */
+        return;
+    }
+    if (c == ' ' && !con_n)
+        return;
+    if (con_n < CON_W - 1u)
+        con_cur[con_n++] = c;
+}
+static void con_puts(const char *s) { while (*s) con_putc(*s++); }
+static void con_hex(uint32_t v, uint32_t n)
+{
+    static const char H[] = "0123456789ABCDEF";
+    while (n--)
+        con_putc(H[(v >> (4u * n)) & 15u]);
+}
+static void con_dec(uint32_t v)
+{
+    char b[11];
+    int i = 0;
+    do { b[i++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (i--)
+        con_putc(b[i]);
+}
+int plat_bta_log(int i, char *out, int cap)   /* the i-th line back (0 the newest) -> 1, 0 none */
+{
+    uint32_t k, w = con_w;
+    if (i < 0 || (uint32_t)i >= CON_LINES || (uint32_t)i >= w || cap < 2)
+        return 0;
+    for (k = 0; k + 1u < (uint32_t)cap && con_ring[(w - 1u - (uint32_t)i) % CON_LINES][k]; k++)
+        out[k] = con_ring[(w - 1u - (uint32_t)i) % CON_LINES][k];
+    out[k] = 0;
+    return 1;
+}
 static uint32_t con_num(const char **p, int *ok)
 {
     const char *s = *p;

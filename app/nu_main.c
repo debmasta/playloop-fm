@@ -30,7 +30,7 @@ enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS, P_SCALE };
 static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct, lfo_sel;
 static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
 static char toast_s[40];
-static int freeze_latched, want_detect;
+static int freeze_latched, want_detect, bt_log;
 static float knob_flash[4];
 static int last_knob = -1;
 static uint32_t last_knob_at;
@@ -229,6 +229,7 @@ static void bt_controls(const pl_input_t *in)
     if (pressed(in, B_EDIT)) { if (plat_bta_connect(bt_row) < 0) toast("nothing on that row"); }
     if (pressed(in, B_SEQ)) plat_bta_hangup();
     if (pressed(in, B_ARP)) { if (plat_bta_forget(bt_row) == 0) toast("forgotten"); }
+    if (in->enc[E_K1]) bt_log = in->enc[E_K1] > 0;   /* K1 right: the stack's last lines, left: the list */
     if (pressed(in, B_PLAY)) { if (plat_bta_connect_upd(bt_row) < 0) toast("nothing on that row"); else toast("update link: the phone"); }
 }
 
@@ -797,6 +798,12 @@ static void draw_bt(void)
     if (!plat_bta_avail()) { g_text("no Bluetooth in this build", 6, 40, C_INK); return; }
     g_fmt(b, sizeof b, "%s  %s", plat_bta_on() ? "ON" : "OFF", plat_bta_status());
     g_caps(b, 6, 26, 2, C_INK);
+    if (bt_log) {                                         /* the stack's last lines, the newest at the top */
+        char l[44];
+        for (r = 0; r < 10 && plat_bta_log(r, l, sizeof l); r++) g_text(l, 2, 50 + r * 15, C_INK);
+        g_text("K1 left: the list", 6, 220, C_INK);
+        return;
+    }
     for (r = 0; r < rows && r < 8; r++) {
         int k = plat_bta_row(r, name), y = 56 + r * 18;
         if (!k) continue;
