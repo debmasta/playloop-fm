@@ -30,7 +30,9 @@ enum { P_CLOUD, P_CATCH, P_BT, P_FX, P_LFO, P_KEYS, P_SCALE };
 static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct, lfo_sel;
 static uint32_t prev_buttons, prev_keys, now, toast_until, fx_down_at;
 static char toast_s[40];
-static int freeze_latched, want_detect, bt_log, fx_held, pf_used;
+#define K_FREEZE 25                              /* the last black key, F#5: freeze, at once (held: while held, tap: latched) */
+static int freeze_latched, want_detect, bt_log, fx_held, pf_used, fk_held;
+static uint32_t fk_t0;
 static uint32_t pf_held, pf_latched, pf_consumed, pf_keys, pf_t0[PF_N];
 static int white_of(int i)                       /* key i (0 = F3): its white key's index, -1 a black one */
 {
@@ -378,6 +380,14 @@ static void controls(const pl_input_t *in)
     for (i = 0; i < NKEYS; i++) {
         uint32_t b = 1u << i;
         int w;
+        if (i == K_FREEZE) {                             /* never a note: the freeze */
+            if ((keys & b) && !(prev_keys & b)) { fk_held = 1; fk_t0 = now; }
+            if (!(keys & b) && (prev_keys & b)) {
+                fk_held = 0;
+                if (now - fk_t0 < 250u) freeze_latched = !freeze_latched;
+            }
+            continue;
+        }
         if ((keys & b) && !(prev_keys & b)) {
             if (fx_held && page != P_CATCH && (w = white_of(i)) >= 0 && w < PF_N) {
                 uint32_t e = 1u << w;
@@ -397,8 +407,8 @@ static void controls(const pl_input_t *in)
     }
     nu_pfx = pf_held | pf_latched;
     NP.freeze = (uint8_t)(freeze_latched || (nu_pfx & (1u << PF_FREEZE))
-                          || (fx_held && !pf_used && now - fx_down_at >= 250u));   /* (FX held alone: frozen while held) */
-    if (!NP.hold && !keys) {                             /* (MIDI notes stay until their note off) */
+                          || (fx_held && !pf_used && now - fx_down_at >= 250u) || (fk_held && now - fk_t0 >= 250u));   /* (FX held alone: frozen while held) */
+    if (!NP.hold && !(keys & ~(1u << K_FREEZE))) {                             /* (MIDI notes stay until their note off) */
         for (i = held_n - 1; i >= 0; i--) if (held_id[i] < 100) held_del(i);
     }
     NP.keys_down = held_n > 0;
@@ -565,7 +575,7 @@ static void draw_cloud(void)
         g_fill(hx - 1, y - 1, 3, 9, C_INK);
     }
     /* below, in the blue: the selected stream */
-    g_fmt(b, sizeof b, "STREAM %d%s%s", sel + 1, cur->on ? "" : "  OFF", NP.sync[sel] ? "  SYNC" : "");
+    g_fmt(b, sizeof b, "STREAM %d%s", sel + 1, cur->on ? "" : " OFF");
     {
         static const char *const N1[4] = {"POS", "SIZE", "DENS", "PITCH"}, *const N2[4] = {"SPRAY", "SCAN", "WIDTH", "LEVEL"};
         char v[4][12];
@@ -577,7 +587,7 @@ static void draw_cloud(void)
             g_fmt(v[0], 12, "%d", (int)(f[0] * 100.0f + 0.5f)); g_fmt(v[1], 12, "%d", (int)(f[1] * 100.0f + 0.5f));
             if (NP.sync[sel]) g_fmt(v[2], 12, "%s", nu_sync_name(cur->dens)); else g_fmt(v[2], 12, "%d", (int)(f[2] * 100.0f + 0.5f));
             g_fmt(v[3], 12, "%+d", cur->pitch);
-            g_fmt(foot, sizeof foot, "ROOM %d  SHAPE %d  %s", (int)(NP.room * 100.0f), (int)(NP.shape * 100.0f),
+            g_fmt(foot, sizeof foot, "%sROOM %d  SHAPE %d  %s", NP.sync[sel] ? "SYNC  " : "", (int)(NP.room * 100.0f), (int)(NP.shape * 100.0f),
                   NP.keys == K_POLY ? "POLY" : NP.keys == K_MONO ? "MONO" : "");
         } else {
             f[0] = cur->spray; f[1] = (cur->scan + 1.0f) * 0.5f; f[2] = cur->pan; f[3] = cur->level; bp[1] = 1;
@@ -586,6 +596,15 @@ static void draw_cloud(void)
             g_fmt(foot, sizeof foot, "ALGO WANDER %d  PRESETS BACK %d", (int)(cur->drift * 100.0f + 0.5f), (int)(cur->rev * 100.0f + 0.5f));
         }
         knob_panel(b, edit2 ? N2 : N1, v, f, bp, foot);
+        {   /* the freeze key's mark: a snowflake (filled when frozen), its key */
+            int x = 156, y = Y_LOW + 4, c = x + 6, m = y + 6;
+            if (NP.freeze) g_fill(x - 2, y - 2, 52, 16, C_INK);
+            g_line(c - 6, m, c + 6, m, NP.freeze ? C_PAPER : C_INK);
+            g_line(c, m - 6, c, m + 6, NP.freeze ? C_PAPER : C_INK);
+            g_line(c - 4, m - 4, c + 4, m + 4, NP.freeze ? C_PAPER : C_INK);
+            g_line(c - 4, m + 4, c + 4, m - 4, NP.freeze ? C_PAPER : C_INK);
+            g_text("F#5", x + 16, y + 2, NP.freeze ? C_PAPER : C_INK);
+        }
     }
 }
 
@@ -893,6 +912,7 @@ static void leds(void)
     pl_leds[B_SAVE] = save_pending ? LED_ON : LED_GLOW;
     pl_leds[B_EDIT] = edit2 ? LED_ON : LED_GLOW;
     for (i = 0; i < NKEYS; i++) pl_leds[NBTN + i] = (prev_keys & (1u << i)) || (NP.hold && held_find(i) >= 0) ? LED_ON : (i == 7 ? LED_MID : LED_OFF);
+    pl_leds[NBTN + K_FREEZE] = NP.freeze ? LED_ON : ((now / 700u) & 1u) ? LED_MID : LED_GLOW;   /* (the freeze key: lit, breathing) */
 }
 
 void pl_app_frame(const pl_input_t *in, uint32_t ms)
