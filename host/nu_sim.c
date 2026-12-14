@@ -27,6 +27,7 @@ void plat_bta_scan(void) {}
 int plat_bta_rows(void) { return 2; }
 int plat_bta_row(int r, char *name) { strcpy(name, r ? "JBL Go 3" : "WH-1000XM4"); return r ? 2 : 1; }
 int plat_bta_connect(int r) { (void)r; return 0; }
+int plat_bta_connect_upd(int r) { (void)r; return 0; }
 void plat_bta_hangup(void) {}
 int plat_bta_forget(int r) { (void)r; return 0; }
 int plat_bta_state(void) { return 7; }

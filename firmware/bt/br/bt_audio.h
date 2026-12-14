@@ -7,7 +7,7 @@
 #define BTA_MEMS 4u                                     /* devices remembered (the user, 2026-10-24: "up to 4") */
 enum { BTA_OFF, BTA_MAN, BTA_AUTO };
 enum { BTA_S_OFF, BTA_S_SCANNING, BTA_S_FOUND, BTA_S_NONE, BTA_S_PAGING, BTA_S_LINKED, BTA_S_SETUP, BTA_S_STREAMING,
-       BTA_S_REFUSED, BTA_S_NO_LAST, BTA_S_FAILED, BTA_S_READY };
+       BTA_S_REFUSED, BTA_S_NO_LAST, BTA_S_FAILED, BTA_S_READY, BTA_S_UPDATE };
 struct bta_dev {
     uint8_t addr[6], audio;                             /* audio: its class of device says Audio / Video (a sink, likely) */
     char name[17];

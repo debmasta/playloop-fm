@@ -244,10 +244,109 @@ static void gb_idle(void)                       /* the screen's waits (lcd_drain
     gb_pump();
     gb_pumping = 0;
 }
+/* ---- the update link's serial channel (NUAGE): lines from the phone's page, answered.
+ *   HELLO          -> NUAGE FM-1 <version> OK
+ *   PING x         -> PONG x
+ *   BULK n         then n bytes -> GOT n <ms> <sum of the bytes> (the link's speed, its bytes checked) */
+static char ser_line[64];
+static uint32_t ser_n, ser_left, ser_total, ser_t0, ser_sum;
+static uint8_t ser_out[256];
+static uint32_t ser_on;
+
+static void ser_put(const char *s) { while (*s && ser_on < sizeof ser_out) ser_out[ser_on++] = (uint8_t)*s++; }
+static void ser_num(uint32_t v)
+{
+    char b[12];
+    int i = 11;
+    b[i] = 0;
+    do { b[--i] = (char)('0' + v % 10u); v /= 10u; } while (v && i);
+    ser_put(b + i);
+}
+static uint32_t ser_atou(const char *s) { uint32_t v = 0; while (*s >= '0' && *s <= '9') v = v * 10u + (uint32_t)(*s++ - '0'); return v; }
+static int ser_is(const char *l, const char *w) { while (*w) if (*l++ != *w++) return 0; return *l == 0 || *l == ' '; }
+
+static void ser_cmd(const char *l)
+{
+    if (ser_is(l, "HELLO")) {
+#ifdef PL_VERSION
+        ser_put("NUAGE FM-1 " PL_VERSION " OK\n");
+#else
+        ser_put("NUAGE FM-1 OK\n");
+#endif
+        gb_say("phone: hello");
+    } else if (ser_is(l, "PING")) {
+        ser_put("PONG");
+        ser_put(l + 4);
+        ser_put("\n");
+    } else if (ser_is(l, "BULK")) {
+        ser_left = ser_total = ser_atou(l + 5);
+        ser_t0 = fm1_ms;
+        ser_sum = 0;
+        gb_say("phone: receiving");
+    } else {
+        ser_put("? ");
+        ser_put(l);
+        ser_put("\n");
+    }
+}
+
+static void bt_ser_open(int open)
+{
+    ser_n = ser_left = 0;
+    ser_on = 0;
+    gb_say(open ? "phone: open" : "phone: closed");
+}
+
+static void bt_ser_rx(const uint8_t *p, uint32_t n)
+{
+    while (n) {
+        if (ser_left) {
+            uint32_t k = n < ser_left ? n : ser_left, i;
+            for (i = 0; i < k; i++)
+                ser_sum += p[i];
+            p += k, n -= k, ser_left -= k;
+            if (!ser_left) {
+                ser_put("GOT ");
+                ser_num(ser_total);
+                ser_put(" ");
+                ser_num(fm1_ms - ser_t0);
+                ser_put(" ");
+                ser_num(ser_sum);
+                ser_put("\n");
+                gb_say("phone: received");
+            }
+            continue;
+        }
+        if (*p == '\n' || *p == '\r') {
+            ser_line[ser_n] = 0;
+            if (ser_n)
+                ser_cmd(ser_line);
+            ser_n = 0;
+        } else if (ser_n < sizeof ser_line - 1u)
+            ser_line[ser_n++] = (char)*p;
+        p++, n--;
+    }
+}
+
+static void ser_flush(void)
+{
+    uint32_t k;
+    if (!ser_on || bp.txw - bp.txr > BP_TXQ / 2u)
+        return;
+    k = brf_send(ser_out, ser_on > 120u ? 120u : ser_on);
+    if (k) {
+        uint32_t i;
+        for (i = k; i < ser_on; i++)
+            ser_out[i - k] = ser_out[i];
+        ser_on -= k;
+    }
+}
+
 static void gb_poll(void)
 {
     gb_loop_ok = 1;
     bti_poll();
+    ser_flush();
     gb_pumping = 1;
     gb_pump();
     gb_pumping = 0;
@@ -351,6 +450,7 @@ int plat_bta_row(int r, char *name)             /* row r's name (17 bytes) -> 1 
 int plat_bta_connect(int r)                     /* -> 0 paging, -1 nothing there */
 {
     int f;
+    bta_upd = 0;
     if (r < 0)
         return -1;
     gb_radio_up();
@@ -374,6 +474,13 @@ int plat_bta_connect(int r)                     /* -> 0 paging, -1 nothing there
     bta_pick((uint32_t)f);
     return 0;
 }
+/* NUAGE: the update link, to a phone: paired, encrypted, idle; the phone's page opens a serial channel (RFCOMM) */
+int plat_bta_connect_upd(int r)
+{
+    int k = plat_bta_connect(r);
+    bta_upd = 1;
+    return k;
+}
 void plat_bta_hangup(void) { bta_hangup(); gb_tries = 0; }
 int plat_bta_forget(int r)
 {
@@ -386,11 +493,13 @@ int plat_bta_forget(int r)
 int plat_bta_state(void) { return (int)bta_state(); }
 const char *plat_bta_status(void)               /* a fresh word (a few seconds), else the state */
 {
-    static const char *const N[12] = {"off", "scanning", "found", "none found", "connecting", "linked", "setting up",
-                                      "playing", "refused", "no device", "failed", "ready"};
+    static const char *const N[13] = {"off", "scanning", "found", "none found", "connecting", "linked", "setting up",
+                                      "playing", "refused", "no device", "failed", "ready", "update link"};
     uint32_t st = bta_state();
     if (gb_msg && fm1_ms - gb_msg_t < 3000u)
         return gb_msg;
-    return st < 12u ? N[st] : "?";
+    if (st == BTA_S_UPDATE && brf.open)
+        return "phone here";
+    return st < 13u ? N[st] : "?";
 }
 const char *plat_bta_rev(void) { return BTA_REV; }

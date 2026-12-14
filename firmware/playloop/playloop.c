@@ -25,6 +25,7 @@
                                       * firmware (iOS shows no audio device with MIDI as interface 1; macOS 13-15
                                       * neither, Felucca #67). bcdDevice 3.90: a host learns the new layout afresh */
 #define FELUCCA_USB_PRODUCT "NUAGE FM-1"
+#define BT_LOCAL_NAME "NUAGE FM-1"
 #define FELUCCA_UAC_OUT 1            /* NUAGE: the computer or the phone plays into the FM-1: the sound to catch */
 #if PLAYLOOP_TEL
 #define FELUCCA_UAC_STEMS 0          /* (PlayLoop FM BT TEL: the stems are built for 44.1 alone; 48 kHz for the phones here) */

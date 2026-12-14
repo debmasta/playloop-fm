@@ -10,7 +10,7 @@
  * continuation (every answer fits BSD_OUT). Uses bt_l2cap.c's data-element reader (bl_de, bl_uint): included after
  * it. Host-tested in tests/bt_sdps_test.c. Written from the specification, no vendor code. */
 
-#define BSD_OUT 256u                               /* the largest answer (all three records, every attribute) */
+#define BSD_OUT 400u                               /* the largest answer (all three records, every attribute) */
 #define BSD_HANDLE0 (1u << 16)                     /* our records' handles, from 1 << 16 (0 is the server's own); a
                                                     * shift, not the hex literal: the MMIO check reads it as an address */
 
@@ -64,11 +64,25 @@ static const struct bsd_attr BSD_DID[] = {
 };
 static const uint16_t BSD_DID_U[] = {0x1200, 0x1002};
 
+/* the serial port (SPP 1.2, NUAGE: the update link): RFCOMM server channel 1 (bt_rfc.c) */
+static const uint8_t BSD_P0000[] = {0x0A, 0x00, 0x01, 0x00, 0x03};
+static const uint8_t BSD_P0001[] = {0x35, 0x03, 0x19, 0x11, 0x01};
+static const uint8_t BSD_P0004[] = {0x35, 0x0C, 0x35, 0x03, 0x19, 0x01, 0x00, 0x35, 0x05, 0x19, 0x00, 0x03, 0x08, 0x01};
+static const uint8_t BSD_P0005[] = {0x35, 0x03, 0x19, 0x10, 0x02};
+static const uint8_t BSD_P0009[] = {0x35, 0x08, 0x35, 0x06, 0x19, 0x11, 0x01, 0x09, 0x01, 0x02};
+static const uint8_t BSD_P0100[] = {0x25, 0x0A, 'N', 'U', 'A', 'G', 'E', ' ', 'F', 'M', '-', '1'};
+static const struct bsd_attr BSD_SPP[] = {
+    {0x0000, sizeof BSD_P0000, BSD_P0000}, {0x0001, sizeof BSD_P0001, BSD_P0001}, {0x0004, sizeof BSD_P0004, BSD_P0004},
+    {0x0005, sizeof BSD_P0005, BSD_P0005}, {0x0009, sizeof BSD_P0009, BSD_P0009}, {0x0100, sizeof BSD_P0100, BSD_P0100},
+};
+static const uint16_t BSD_SPP_U[] = {0x1101, 0x0100, 0x0003, 0x1002};
+
 #define BSD_N(x) (uint8_t)(sizeof x / sizeof x[0])
 static const struct bsd_rec BSD_REC[] = {      /* (index i: handle BSD_HANDLE0 + i, as attribute 0x0000 says) */
     {BSD_SRC, BSD_N(BSD_SRC), BSD_N(BSD_SRC_U), BSD_SRC_U},
     {BSD_TG, BSD_N(BSD_TG), BSD_N(BSD_TG_U), BSD_TG_U},
     {BSD_DID, BSD_N(BSD_DID), BSD_N(BSD_DID_U), BSD_DID_U},
+    {BSD_SPP, BSD_N(BSD_SPP), BSD_N(BSD_SPP_U), BSD_SPP_U},
 };
 #define BSD_NREC BSD_N(BSD_REC)
 

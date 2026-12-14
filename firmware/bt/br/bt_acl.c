@@ -7,6 +7,7 @@
  * step is a `btpage: L2CAP` / `SDP` / `AVDTP` line. Included by bt_page.c. No vendor code. */
 #include "bt_l2cap.c"
 #include "bt_sdps.c"                               /* our SDP server: the device reads our record (the AirPods do) */
+#include "bt_rfc.c"                                /* RFCOMM: a phone's serial channel (NUAGE: the update link) */
 #include "bt_avrcp.c"                              /* the least AVRCP: the device's control channel, its volume set */
 #include "bt_avdtp.c"
 
@@ -15,9 +16,15 @@
 #endif
 #define BA_RXMAX 700u                              /* one L2CAP frame (the default MTU 672 + headers) */
 #define BA_SDPMAX 1024u                            /* the attribute lists, all continuations together */
-enum { BA_CH_SDP, BA_CH_SIG, BA_CH_MEDIA, BA_CH_SDPS, BA_CH_AVC, BA_NCH };   /* SDPS: the device's SDP channel to our
+enum { BA_CH_SDP, BA_CH_SIG, BA_CH_MEDIA, BA_CH_SDPS, BA_CH_AVC, BA_CH_RFC, BA_CH_KA, BA_NCH };   /* SDPS: the device's SDP channel to our
                                                     * server; AVC: its AVRCP control channel (AVCTP, PSM 0x0017) */
-static const uint16_t ba_cid[BA_NCH] = {0x0040u, 0x0041u, 0x0042u, 0x0043u, 0x0044u};   /* our channel ids */
+static const uint16_t ba_cid[BA_NCH] = {0x0040u, 0x0041u, 0x0042u, 0x0043u, 0x0044u, 0x0045u, 0x0046u};   /* our channel
+                                                    * ids. RFC: the phone's RFCOMM (PSM 3); KA: an idle channel of ours to
+                                                    * its SDP server, kept open on the update link (an ACL with no
+                                                    * channel is let go by Android within seconds) */
+#define BL_PSM_RFCOMM 0x0003u
+static uint8_t bta_upd;                            /* the next link is the update link: paired, encrypted, then idle, no
+                                                    * audio (NUAGE: plat_bta_connect_upd); not reset with the link */
 #define BL_PSM_AVCTP 0x0017u
 #define BA_VOLUME 90u                              /* the sink's absolute volume we set (0..127): the AirPods play at
                                                     * 0/127 until the source sets it (a Raspberry Pi's capture, 2026-10-21) */
@@ -49,7 +56,7 @@ static struct {
 } ba BA_ATTR;
 
 enum { BA_IDLE, BA_SDP, BA_SDP_DONE, BA_AV_SIG, BA_AV_DISC, BA_AV_CAPS, BA_AV_CONF, BA_AV_OPEN, BA_AV_MEDIA,
-       BA_AV_START, BA_AV_READY, BA_FAILED };
+       BA_AV_START, BA_AV_READY, BA_FAILED, BA_UPD };   /* UPD: the update link up (after FAILED: no set-up timeout) */
 
 static void ba_reset(void)
 {
@@ -68,6 +75,7 @@ static void ba_reset(void)
     ba.auth_ms = 0;
     for (i = 0; i < BA_NCH; i++)
         ba.ch[i].state = 0;
+    brf_reset();
 }
 
 static void ba_send(const uint8_t *frame, uint32_t len)   /* an L2CAP frame in DM1 fragments: LLID 2, then 1 */
@@ -107,6 +115,19 @@ static void ba_open(uint32_t c, uint32_t psm)      /* an L2CAP channel to psm on
     ba.ch[c].cfg_in = ba.ch[c].cfg_out = 0;
     ba_send(f, bl_conn_req(f, ++ba.id, psm, ba_cid[c]));
     ba_line("L2CAP connection request (PSM, our CID)", psm, ba_cid[c]);
+}
+
+static void brf_out(const uint8_t *p, uint32_t n)   /* an RFCOMM frame on the phone's RFCOMM channel */
+{
+    uint8_t f[4 + 6 + BRF_MAXDATA];
+    uint32_t k;
+    if (ba.ch[BA_CH_RFC].state != 3u || n > sizeof f - 4u)
+        return;
+    f[0] = (uint8_t)n, f[1] = (uint8_t)(n >> 8);
+    f[2] = (uint8_t)ba.ch[BA_CH_RFC].dcid, f[3] = (uint8_t)(ba.ch[BA_CH_RFC].dcid >> 8);
+    for (k = 0; k < n; k++)
+        f[4 + k] = p[k];
+    ba_send(f, 4u + n);
 }
 
 static int ba_chan(uint32_t ours)                  /* our CID -> the channel, -1 */
@@ -279,8 +300,11 @@ static void ba_chan_open(uint32_t c)               /* both configurations done *
 {
     ba.ch[c].state = 3;
     ba_line("L2CAP channel open (PSM, the device's CID)", ba.ch[c].psm, ba.ch[c].dcid);
-    if (c == BA_CH_SDPS) {
+    if (c == BA_CH_SDPS || c == BA_CH_KA) {
         return;                                    /* (the device's: its requests come, bsd_answer answers) */
+    } else if (c == BA_CH_RFC) {
+        brf_reset();                               /* (the phone's RFCOMM: its SABM comes next) */
+        return;
     } else if (c == BA_CH_AVC) {
         ba_avc_volume(BA_VOLUME);                  /* (its control channel up: its volume, else 0 on the AirPods) */
         return;
@@ -453,6 +477,10 @@ static void ba_chan_data(uint32_t c, const uint8_t *p, uint32_t n)
         ba_sdp_in(p, n);
     else if (c == BA_CH_SIG)
         ba_av_in(p, n);
+    else if (c == BA_CH_RFC)
+        brf_in(p, n);
+    else if (c == BA_CH_KA)
+        return;
     else
         ba_line("media channel data (bytes, 0)", n, 0);
 }
@@ -514,6 +542,8 @@ static void ba_sig_in(const uint8_t *p, uint32_t n)   /* one or more signalling 
             ba_accept(BA_CH_SDPS, id, d, f, "accepted, our SDP server");
         } else if (code == BL_CONN_REQ && len >= 4u && ba_le16(d) == BL_PSM_AVCTP && !ba.ch[BA_CH_AVC].state) {
             ba_accept(BA_CH_AVC, id, d, f, "accepted, AVRCP (its control channel: our volume goes there)");
+        } else if (code == BL_CONN_REQ && len >= 4u && ba_le16(d) == BL_PSM_RFCOMM && !ba.ch[BA_CH_RFC].state) {
+            ba_accept(BA_CH_RFC, id, d, f, "accepted, RFCOMM (the phone's serial channel)");
         } else if (code == BL_CONN_REQ && len >= 4u) {
             ba_line("L2CAP connection request from the device (PSM, its CID): refused", ba_le16(d), ba_le16(d + 2));
             ba_send(f, bl_conn_rsp(f, id, 0, ba_le16(d + 2), 2u));
@@ -545,8 +575,11 @@ static void ba_sig_in(const uint8_t *p, uint32_t n)   /* one or more signalling 
         } else if (code == BL_DISC_REQ && len >= 4u) {
             ba_line("L2CAP disconnection request (CIDs)", ba_le16(d), ba_le16(d + 2));
             ba_send(f, bl_disc_rsp(f, id, ba_le16(d), ba_le16(d + 2)));
-            if ((c = ba_chan(ba_le16(d))) >= 0)
+            if ((c = ba_chan(ba_le16(d))) >= 0) {
                 ba.ch[c].state = 0;
+                if (c == BA_CH_RFC)
+                    brf_reset();
+            }
         } else if (code == BL_CMD_REJECT) {
             ba_line("L2CAP command reject (reason, id)", len >= 2u ? ba_le16(d) : 0, id);
         } else if (code == BL_DISC_RSP || code == BL_INFO_RSP || code == BL_CONN_RSP || code == BL_CONF_REQ ||
@@ -602,6 +635,11 @@ static void ba_poll(void)
 {
     if (bti.mode != BTI_M_CONN)
         return;
+    if (ba.stage == BA_UPD) {                      /* the update link: an idle channel kept open (the link kept) */
+        if (!ba.ch[BA_CH_KA].state)
+            ba_open(BA_CH_KA, BL_PSM_SDP);
+        return;
+    }
     if (bp_ssp.init && bp_ssp.st == BTP_AUTHED) {   /* ours done, its authentication of us awaited (bt_ssp.c) */
         if (!ba.auth_ms)
             ba.auth_ms = fm1_ms | 1u;
@@ -610,7 +648,7 @@ static void ba_poll(void)
             btp_i_encrypt(&bp_ssp);
         }
     }
-    if (ba.stage < BA_AV_READY && ba.stage != BA_FAILED && fm1_ms - bp.conn_ms >= BA_SETUP_MS) {   /* (first, from the link
+    if (ba.stage < BA_AV_READY && ba.stage != BA_FAILED && fm1_ms - bp.conn_ms >= (bta_upd ? 60000u : BA_SETUP_MS)) {   /* (first, from the link
                                                     * up, whatever the step: a pairing that never ends returns below each
                                                     * pass. 2026-10-20: SETTING UP for minutes; the device a Mac, "L..O",
                                                     * whose user was asked to confirm the pairing) */
@@ -660,6 +698,11 @@ static void ba_poll(void)
             bta.key_new = 1;
             ba.fresh = 1;
             con_puts("btpage: bonded: the link key kept for the next connection\r\n");
+        }
+        if (bta_upd) {                             /* the update link: nothing more of ours; the phone's RFCOMM awaited */
+            con_puts("btpage: paired and encrypted: the update link, idle\r\n");
+            ba.stage = BA_UPD;
+            return;
         }
         con_puts("btpage: paired and encrypted: L2CAP information asked, our SDP search for the audio sink\r\n");
         {                                          /* (as BlueZ, before anything: its extended features, its fixed

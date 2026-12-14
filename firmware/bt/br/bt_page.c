@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only OR MPL-2.0 */
+#ifndef BT_LOCAL_NAME
+#define BT_LOCAL_NAME "OPTIMIST BT"                /* our name, as the device reads it */
+#endif
 /* EXPERIMENTAL Bluetooth Classic probe, stage 2 (BT_AUDIO): `btpage ADDR [SECONDS] [OPTIONS]` pages a device as the
  * master (docs/BT-CLASSIC.md §8.3: the ID train with the device's access code, its ID answer, our FHS, its
  * second ID, our POLL), keeps the link up with the engine's POLL / NULL and runs the minimal LMP of bt_lmp.c: our
@@ -625,7 +628,7 @@ static void bp_lmp_in(const struct bti_rx *r)
         }
     }
 #endif
-    n = btl_answer(r->data, r->len, "OPTIMIST BT", out);
+    n = btl_answer(r->data, r->len, BT_LOCAL_NAME, out);
     if (n)
         bp_queue(out, n, "answer");
     if (bp.setup_in && bp.setup_out && !bp.slots5) {   /* the link set up: 5-slot packets for the audio (Part C 4.1.10) */

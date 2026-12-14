@@ -123,6 +123,8 @@ static uint32_t bta_state(void)
             bta_seen = BTA_W_REFUSED;                   /* (refused, or a set-up given up: said when the link ends) */
         else if (w > bta_seen)
             bta_seen = (uint8_t)w;
+        if (ba.stage == BA_UPD)
+            return BTA_S_UPDATE;
         return ba.stage == BA_AV_READY ? BTA_S_STREAMING : ba.stage == BA_FAILED ? BTA_S_REFUSED
              : ba.stage >= BA_AV_SIG ? BTA_S_SETUP : BTA_S_LINKED;
     }
