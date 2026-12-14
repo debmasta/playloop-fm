@@ -441,7 +441,11 @@ int plat_bta_row(int r, char *name)             /* row r's name (17 bytes) -> 1 
         return 1;
     }
     if ((f = gb_found_of_row((uint32_t)r)) >= 0) {
-        str_cpy(name, bta_dev_name((uint32_t)f), 17u);
+        if (!bta.d[f].audio) {                  /* (a phone: for the update link, PLAY) */
+            name[0] = 'T', name[1] = 'E', name[2] = 'L', name[3] = ' ';
+            str_cpy(name + 4, bta_dev_name((uint32_t)f), 13u);
+        } else
+            str_cpy(name, bta_dev_name((uint32_t)f), 17u);
         return 2;
     }
     name[0] = 0;
