@@ -435,6 +435,18 @@ static void top_line(const char *title)
     }
     g_fmt(b, sizeof b, "%d%%", (int)(nu_engine_load() * 100.0f));
     g_text_r(b, GW - 28, 2, C_PAPER);
+    {   /* the battery: an outline, its charge as a fill (a few px: a low one blinks), a bolt on USB */
+        int p = plat_battery(), x = GW - 88, y = 4, w = 18, f;
+        g_rect(x, y, w, 9, C_PAPER);
+        g_fill(x + w, y + 3, 2, 3, C_PAPER);
+        if (plat_usb_power()) {
+            g_fill(x + 7, y + 2, 2, 3, C_PAPER); g_fill(x + 9, y + 4, 2, 3, C_PAPER);
+        } else if (p >= 0) {
+            f = (w - 4) * p / 100;
+            if (f < 1) f = 1;
+            if (p > 10 || (now / 500u) & 1u) g_fill(x + 2, y + 2, f, 5, C_PAPER);
+        }
+    }
 }
 
 static void draw_wave(int x0, int y0, int h)

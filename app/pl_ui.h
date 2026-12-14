@@ -137,7 +137,9 @@ void plat_bta_scan(void);
 int plat_bta_rows(void);
 int plat_bta_row(int r, char *name);     /* name: 17 bytes -> 1 remembered, 2 found, 0 none */
 int plat_bta_connect(int r);             /* 0 connecting, -1 nothing there */
-int plat_bta_connect_upd(int r);         /* NUAGE: the update link to a phone */
+int plat_bta_connect_upd(int r);
+int plat_battery(void);                  /* NUAGE: the battery, 0..100 %, -1 unknown */
+int plat_usb_power(void);                /* NUAGE: USB plugged in to a host */         /* NUAGE: the update link to a phone */
 void plat_bta_hangup(void);
 int plat_bta_forget(int r);              /* a remembered row: 0 forgotten */
 int plat_bta_state(void);                /* 0 off 1 scanning 2 found 3 none 4 paging 5 linked 6 setup 7 playing

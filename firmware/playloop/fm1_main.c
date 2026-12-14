@@ -688,9 +688,27 @@ static void leds_out(void)
 static pl_input_t inp;
 static int32_t pot_sm = 800 * 16;
 
+/* the battery (NUAGE): PB1's divider on the ADC (fm1_adc.h channel 3), slow; Optimist's estimate (op_project.c): 6.452 mV
+ * a count, a 1 : 2 divider and a 3.3 V reference assumed, the usual Li-ion curve. USB plugged in to a host: shown as power */
+static int32_t batt_raw;
+int plat_battery(void)                       /* 0..100 %, -1 not read yet */
+{
+    static const uint16_t MV[7] = {3300, 3500, 3700, 3800, 3900, 4000, 4150};
+    static const uint8_t PC[7] = {0, 8, 40, 60, 75, 88, 100};
+    uint32_t mv, i;
+    if (batt_raw <= 0) return -1;
+    mv = (uint32_t)batt_raw * 6452u / 1000u;
+    if (mv <= MV[0]) return 0;
+    for (i = 1; i < 7u; i++)
+        if (mv < MV[i])
+            return PC[i - 1u] + (int)((mv - MV[i - 1u]) * (uint32_t)(PC[i] - PC[i - 1u]) / (uint32_t)(MV[i] - MV[i - 1u]));
+    return 100;
+}
+int plat_usb_power(void) { return usb.config != 0; }
+
 static void input_read(uint32_t ms)
 {
-    static uint32_t pot_at;
+    static uint32_t pot_at, batt_at;
     uint32_t i, b = fm1_in.buttons;
     inp.buttons = 0;
     for (i = 0; i < NBTN; i++)
@@ -707,6 +725,11 @@ static void input_read(uint32_t ms)
         pot_at = ms;
         if (a >= 0) pot_sm += (a * 16 - pot_sm) / 4;
         inp.master = (uint16_t)(pot_sm / 16);
+    }
+    if (ms - batt_at >= 1000u || !batt_raw) {
+        int32_t b = fm1_adc_read(FM1_ADC_BATT);
+        batt_at = ms;
+        if (b > 0) batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 8 : b;
     }
     inp.usb = usb.config != 0;
 }
