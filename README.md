@@ -46,11 +46,13 @@ keys', an LFO on PITCH) lands on the scale. After a catch NUAGE listens for the 
 the nearest C, so a key plays the note it says; a chord or a noise has no clear note: tune it by hand. EDIT held: K1
 KEYMAP (the keys play the scale's degrees), K4 right: find the note again, left: tune 0 (as caught).
 
-PERFORM (FX): the white keys F3 .. G5 play sixteen effects, on while held, latched by a tap (a press lets a
-latched one go): FREEZE, REPEAT (the same slice each 1/16), BACK (backwards), TAPE (slowing down), OCT +, OCT -,
-CHAOS (spray and random pitch, on the scale if one is set), SWARM (dense, small), LOW and HIGH (a resonant sweep),
-CRUSH, GATE (1/16), THROW (all into the delay), SPACE (the room wide open), PUMP (ducked on the beat), VIBE
-(vibrato). K1..K4 the stream as on CLOUD, EDIT+K1 the effects' depth.
+PERFORM (FX): the white keys F3 .. C5 play twelve effects, on while held, latched by a tap (a press lets a latched
+one go); K1..K4 the last one touched (EDIT held: the stream's POS SIZE DENS PITCH):
+FREEZE; REPEAT (rate 1/4 .. 1/64, length, pitch steps a repeat, spray); BACK (speed); TAPE (time, depth, wow, spin-up
+when let go); OCT +; OCT -; CHAOS (pitch range, on the scale if one is set; spray, backwards, more); SWARM (dense,
+small, detune, width); CRUSH (bits, rate, drive, mix); GATE (rate, duty, depth, smooth); THROW (into the delay: time,
+feedback, tone, send); SPACE (the room's lines at a quarter of the rate, a dark hall: decay, dark, mix, low cut).
+Their knobs are saved. The sound on the cloud page swells and trembles where the grains hit it.
 
 On the catch page: K1 LO (8 bit 32 kHz, ~9.2 s) or HI (16 bit 44.1 kHz, ~3.3 s), K2 hear the cable.
 

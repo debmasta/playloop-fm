@@ -68,6 +68,8 @@ typedef struct {
     uint8_t scale;                       /* NU_SCALES; 0: chromatic (no scale) */
     uint8_t key;                         /* the tonic, 0 C .. 11 B */
     uint8_t keymap;                      /* the keys play the scale's degrees */
+    /* (0.5) */
+    float pfp[12][4];                    /* the performance effects' four knobs each, 0..1 (nu_pf_param) */
 } nu_params_t;
 
 /* the keys' clouds, as the main loop holds them (not saved) */
@@ -126,9 +128,10 @@ void nu_pc_counts(uint8_t c[12]);       /* the live grains, by note (C..B) */
 void nu_app_note(uint8_t status, uint8_t note, uint8_t vel);
 /* 0.4: the performance effects, FX held and a white key (nu_main.c): on while held, latched by a tap */
 enum { PF_FREEZE, PF_REPEAT, PF_REVERSE, PF_TAPE, PF_OCTUP, PF_OCTDN, PF_SCATTER, PF_SWARM,
-       PF_LOW, PF_HIGH, PF_CRUSH, PF_GATE, PF_THROW, PF_SPACE, PF_PUMP, PF_WOBBLE, PF_N };
+       PF_CRUSH, PF_GATE, PF_THROW, PF_SPACE, PF_N };
 extern volatile uint32_t nu_pfx;        /* 1 << PF_..: on */
-extern volatile float nu_pfx_depth;     /* 0..1, how far they go */   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
+const char *nu_pf_param(int e, int k, char *val, int cap);   /* the effect's k-th knob: its name (0: none), its value */
+void nu_pf_defaults(void);   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
 void nu_wave_build(void);               /* main loop: the overview from the sound */
 void nu_demo_sound(void);
 uint8_t *nu_buf(void);                  /* the sound's bytes (the save) */

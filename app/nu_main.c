@@ -31,7 +31,7 @@ static int page = P_CLOUD, sel, cap_q = Q_LO, edit2, bt_row, oct, lfo_sel;
 static uint32_t prev_buttons, prev_keys, now, toast_until;
 static char toast_s[40];
 #define K_FREEZE 25                              /* the last black key, F#5: freeze, at once (held: while held, tap: latched) */
-static int freeze_latched, want_detect, bt_log, fx_held, fk_held;
+static int freeze_latched, want_detect, bt_log, fx_held, fk_held, pf_sel = PF_REPEAT;
 static uint32_t fk_t0;
 static uint32_t pf_held, pf_latched, pf_consumed, pf_keys, pf_t0[PF_N];
 static int white_of(int i)                       /* key i (0 = F3): its white key's index, -1 a black one */
@@ -148,15 +148,22 @@ static void knob(int k, int d)
         if (k == 0 && d) { cap_q = d > 0 ? Q_HI : Q_LO; }
         if (k == 1) NP.monitor = stepf(NP.monitor, d, 0.05f);
         break;
-    case P_PERF:                                         /* PERFORM: the stream's knobs as on CLOUD; EDIT+K1 the effects' depth */
-        if (edit2 && k == 0) {
-            static char tb[20];
-            nu_pfx_depth = pl_clampf(nu_pfx_depth + (float)d * 0.02f, 0.0f, 1.0f);
-            g_fmt(tb, sizeof tb, "FX depth %d", (int)(nu_pfx_depth * 100.0f + 0.5f));
-            toast(tb);
+    case P_PERF:                                         /* PERFORM: the last effect touched, its four knobs; EDIT: the stream */
+        if (!edit2) {
+            char tmp[16];
+            float *u = &NP.pfp[pf_sel][k];
+            if (!nu_pf_param(pf_sel, k, tmp, sizeof tmp)) break;
+            if ((pf_sel == PF_REPEAT || pf_sel == PF_GATE) && k == 0) *u = steps(*u, d, 7);
+            else if (pf_sel == PF_THROW && k == 0) *u = steps(*u, d, 14);
+            else if (pf_sel == PF_REPEAT && k == 2) *u = steps(*u, d, 25);
+            else *u = stepf(*u, d, 0.01f);
             break;
         }
-        /* fall through */
+        edit2 = 0; page = P_CLOUD;                       /* (EDIT held: the stream's first knobs, as on CLOUD) */
+        knob(k, d);
+        edit2 = 1; page = P_PERF;
+        last_knob = k;
+        break;
     case P_CLOUD:
         if (!edit2) {
             if (k == 0) s->pos = pl_wrap01(s->pos + (float)d * 0.004f);
@@ -390,6 +397,7 @@ static void controls(const pl_input_t *in)
             if (fx_held && page != P_CATCH && (w = white_of(i)) >= 0 && w < PF_N) {
                 uint32_t e = 1u << w;
                 pf_keys |= b;
+                pf_sel = w;
                 if (pf_latched & e) { pf_latched &= ~e; pf_consumed |= e; }
                 else { pf_held |= e; pf_t0[w] = now; }
             } else key_down(i, (NP.keymap ? nu_scale_degree(i - 7) : i - 7) + 12 * oct);
@@ -495,13 +503,37 @@ static void top_line(const char *title)
     }
 }
 
+/* the sound, shaken where the grains hit it: each live grain kicks its columns (and their neighbours), the kick dies
+ * away frame by frame; a kicked column swells and trembles */
+static uint8_t shake[NU_WAVE_W];
+static void shake_hit(const float *gp, int n)
+{
+    int c, i;
+    for (c = 0; c < NU_WAVE_W; c++) shake[c] = (uint8_t)(shake[c] * 3 / 4);
+    for (i = 0; i < n; i++) {
+        int x = (int)(gp[i] * (float)NU_WAVE_W), d;
+        for (d = -3; d <= 3; d++) {
+            int cc = x + d, add = 40 - 9 * (d < 0 ? -d : d);
+            if (cc < 0 || cc >= NU_WAVE_W) continue;
+            shake[cc] = (uint8_t)pl_mini(255, shake[cc] + add);
+        }
+    }
+}
 static void draw_wave(int x0, int y0, int h)
 {
+    static uint32_t rnd = 12345u;
     int c, mid = y0 + h / 2;
     if (SND.len < 2u) { g_text_c("no sound yet: REC", GW / 2, mid - 6, C_INK); return; }
     for (c = 0; c < NU_WAVE_W; c++) {
-        int a = mid - ((int)nu_wave_hi[c] - 128) * (h / 2) / 128, b = mid - ((int)nu_wave_lo[c] - 128) * (h / 2) / 128;
+        int k = shake[c], hi = (int)nu_wave_hi[c] - 128, lo = (int)nu_wave_lo[c] - 128, j = 0, a, b;
+        if (k) {
+            hi = hi * (256 + k) / 256; lo = lo * (256 + k) / 256;   /* (swollen) */
+            rnd = rnd * 1103515245u + 12345u;
+            j = (int)((rnd >> 16) % (uint32_t)(1 + k / 24)) - k / 48;   /* (trembling) */
+        }
+        a = mid + j - hi * (h / 2) / 128; b = mid + j - lo * (h / 2) / 128;
         if (b < a) { int t = a; a = b; b = t; }
+        a = pl_clampi(a, y0 - 3, y0 + h + 3); b = pl_clampi(b, y0 - 3, y0 + h + 3);
         g_fill(x0 + c, a, 1, b - a + 1, C_INK);
     }
 }
@@ -554,9 +586,10 @@ static void draw_cloud(void)
         if (x0 + ww > wx + NU_WAVE_W) { overlay(wx, Y_WAVE + 2, x0 + ww - (wx + NU_WAVE_W), H_WAVE - 4); ww = wx + NU_WAVE_W - x0; }
         overlay(x0, Y_WAVE + 2, ww, H_WAVE - 4);
     }
+    n = nu_grain_dots(gp, gs, NU_GRAINS);
+    shake_hit(gp, n);
     draw_wave(wx, Y_WAVE + 4, H_WAVE - 8);
     /* the live grains: black dots on the sound, a row per stream */
-    n = nu_grain_dots(gp, gs, NU_GRAINS);
     for (i = 0; i < n; i++) {
         int x = wx + (int)(gp[i] * (float)NU_WAVE_W), y = Y_WAVE + 10 + gs[i] * 24;
         g_disc(x, y, 2, C_INK);
@@ -844,25 +877,36 @@ static void draw_scale(void)
     knob_panel(edit2 ? "EDIT+K4: > FIND  < 0" : "THE SCALE", edit2 ? N2 : N1, v, f, bp, "SCL: back   EDIT+SCL: stream off");
 }
 
-/* FX held: the sixteen effects in the page's bottom (the cloud above stays seen), on the white keys F3 .. G5 */
+/* PERFORM: the twelve effects in the cloud page's bottom (the cloud above stays seen), on the white keys F3 .. C5; under
+ * them the last one touched, its four knobs */
 static void draw_perform(void)
 {
     static const char *const N[PF_N] = {"FREEZE", "REPEAT", "BACK", "TAPE", "OCT +", "OCT -", "CHAOS", "SWARM",
-                                        "LOW", "HIGH", "CRUSH", "GATE", "THROW", "SPACE", "PUMP", "VIBE"};
-    int e;
+                                        "CRUSH", "GATE", "THROW", "SPACE"};
+    int e, k;
     uint32_t on = nu_pfx | (NP.freeze ? 1u : 0u);
     g_plane(1); g_fill(0, Y_LOW, GW, GH - Y_LOW, C_PAPER); g_plane(0);
     g_fill(0, Y_LOW, GW, GH - Y_LOW, C_PAPER);
     for (e = 0; e < PF_N; e++) {
-        int x = 2 + (e & 3) * 59, y = Y_LOW + 3 + (e >> 2) * 21;
+        int x = 2 + (e & 3) * 59, y = Y_LOW + 2 + (e >> 2) * 19;
         if ((on >> e) & 1u) {
-            g_fill(x, y, 56, 19, C_INK);
-            g_text_c(N[e], x + 28, y + 5, C_PAPER);
-            if ((pf_latched >> e) & 1u || (e == PF_FREEZE && freeze_latched)) g_rect(x + 1, y + 1, 54, 17, C_PAPER);
+            g_fill(x, y, 56, 17, C_INK);
+            g_text_c(N[e], x + 28, y + 4, C_PAPER);
+            if ((pf_latched >> e) & 1u || (e == PF_FREEZE && freeze_latched)) g_rect(x + 1, y + 1, 54, 15, C_PAPER);
         } else {
-            g_rect(x, y, 56, 19, C_INK);
-            g_text_c(N[e], x + 28, y + 5, C_INK);
+            g_rect(x, y, 56, 17, C_INK);
+            g_text_c(N[e], x + 28, y + 4, C_INK);
         }
+        if (e == pf_sel) { g_fill(x, y + 17, 56, 2, C_INK); }
+    }
+    for (k = 0; k < 4; k++) {                            /* the selected one's knobs */
+        char v[16];
+        const char *nm = nu_pf_param(pf_sel, k, v, sizeof v);
+        int x = 4 + k * 59;
+        if (!nm) continue;
+        g_text(nm, x, Y_LOW + 61, C_INK);
+        g_text(v, x, Y_LOW + 73, C_INK);
+        if (last_knob == k && now - last_knob_at < 600u) overlay(x - 2, Y_LOW + 59, 58, 26);
     }
 }
 
