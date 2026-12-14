@@ -82,7 +82,7 @@ static void run(int msec)
         pl_app_audio(l, r, 128);
         for (i = 0; i < 128; i++) if (l[i] != l[i] || r[i] != r[i]) nan_seen = 1;
         for (i = 0; i < 128 && wn < 44118 * 60; i++) { wav[2 * wn] = (short)(l[i] * 32000); wav[2 * wn + 1] = (short)(r[i] * 32000); wn++; }
-        if (b % 6 == 0) { ms += 17; pl_app_frame(&in, ms); memset(in.enc, 0, sizeof in.enc); in.buttons &= 0; }
+        if (b % 6 == 0) { ms += 17; pl_app_frame(&in, ms); memset(in.enc, 0, sizeof in.enc); }
     }
 }
 static void press(int bt) { in.buttons = 1u << bt; pl_app_frame(&in, ms += 17); in.buttons = 0; pl_app_frame(&in, ms += 17); }
@@ -147,5 +147,22 @@ int main(void)
     { uint8_t c[12]; int i; nu_pc_counts(c); printf("grains by note:"); for (i = 0; i < 12; i++) printf(" %d", c[i]); printf("  (A minor: C D E F G A B)\n"); }
     wav_part("t_scale.wav", "A minor scatter");
     in.buttons = 1u << B_EDIT; pl_app_frame(&in, ms += 17); shot("scale_edit.ppm"); in.buttons = 0;
+    /* the performance effects, one by one (white keys with FX held), then a latched pair */
+    {
+        static const int WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
+        char nm[32]; int e;
+        NP.scale = 0; NP.scatter = 0;
+        for (e = 0; e < 16; e++) {
+            in.buttons = 1u << B_FX; run(50);
+            in.keys = 1u << WK[e]; run(700);
+            if (e == 3) shot("perform.ppm");
+            in.keys = 0; in.buttons = 0; run(400);
+            sprintf(nm, "fx %d", e); wav_part("t_fx.wav", nm);
+        }
+        in.buttons = 1u << B_FX; run(50); in.keys = 1u << WK[1]; run(100); in.keys = 0; run(50); in.keys = 1u << WK[12]; run(100); in.keys = 0; run(50);
+        shot("perform_latched.ppm"); in.buttons = 0; run(1500);
+        printf("latched pfx %x freeze %d\n", nu_pfx, NP.freeze);
+        wav_part("t_fx_latched.wav", "repeat+throw latched");
+    }
     return 0;
 }

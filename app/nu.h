@@ -123,7 +123,12 @@ uint16_t nu_scale_mask(int i);          /* bit k: the note k semitones above the
 int nu_scale_degree(int d);             /* main loop: the d-th degree of NP.scale on NP.key, semitones from C */
 int nu_detect(float *midi);             /* main loop: the sound's note; 1 found (*midi), 0 none clear */
 void nu_pc_counts(uint8_t c[12]);       /* the live grains, by note (C..B) */
-void nu_app_note(uint8_t status, uint8_t note, uint8_t vel);   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
+void nu_app_note(uint8_t status, uint8_t note, uint8_t vel);
+/* 0.4: the performance effects, FX held and a white key (nu_main.c): on while held, latched by a tap */
+enum { PF_FREEZE, PF_REPEAT, PF_REVERSE, PF_TAPE, PF_OCTUP, PF_OCTDN, PF_SCATTER, PF_SWARM,
+       PF_LOW, PF_HIGH, PF_CRUSH, PF_GATE, PF_THROW, PF_SPACE, PF_PUMP, PF_WOBBLE, PF_N };
+extern volatile uint32_t nu_pfx;        /* 1 << PF_..: on */
+extern volatile float nu_pfx_depth;     /* 0..1, how far they go */   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
 void nu_wave_build(void);               /* main loop: the overview from the sound */
 void nu_demo_sound(void);
 uint8_t *nu_buf(void);                  /* the sound's bytes (the save) */
