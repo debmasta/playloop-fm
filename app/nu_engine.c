@@ -1088,3 +1088,17 @@ void nu_demo_sound(void)
     SND.len = n;
     nu_wave_dirty = 1;
 }
+
+/* The update over Bluetooth LE (firmware/playloop/fm1_upd.c) runs in a boot of its own, the sound never started: the
+ * sound's buffer and the effects' lines are free RAM there. The i-th area -> its bytes in n, 0: no more */
+uint8_t *nu_upd_mem(int i, uint32_t *n)
+{
+    switch (i) {
+    case 0: *n = sizeof buf; return buf;
+    case 1: *n = sizeof dly_l; return (uint8_t *)dly_l;
+    case 2: *n = sizeof dly_r; return (uint8_t *)dly_r;
+    case 3: *n = sizeof comb_l; return (uint8_t *)comb_l;
+    case 4: *n = sizeof comb_r; return (uint8_t *)comb_r;
+    default: return 0;
+    }
+}

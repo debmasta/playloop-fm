@@ -560,5 +560,5 @@ const char *plat_bta_rev(void) { return BTA_REV; }
 #include "nu.h"                                 /* (the sound's pool: free in the update's boot) */
 #define UPD_NAME "NUAGE"
 #define UPD_GFX_RESET() (g_color_on = 0, g_plane(0), g_noclip())
-static uint8_t *upd_mem(int i, uint32_t *n) { if (i) return 0; *n = NU_BYTES; return nu_buf(); }
+static uint8_t *upd_mem(int i, uint32_t *n) { return nu_upd_mem(i, n); }
 #include "fm1_upd.c"                            /* NUAGE: the update from a phone over Bluetooth LE */

@@ -136,6 +136,7 @@ const char *nu_pf_param(int e, int k, char *val, int cap);   /* the effect's k-t
 void nu_pf_defaults(void);   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
 void nu_wave_build(void);               /* main loop: the overview from the sound */
 void nu_demo_sound(void);
+uint8_t *nu_upd_mem(int i, uint32_t *n);   /* the update's boot: free RAM areas (fm1_upd.c) */
 uint8_t *nu_buf(void);                  /* the sound's bytes (the save) */
 int plat_snd_save(const void *hdr, uint32_t hn, const uint8_t *data, uint32_t n);
 int plat_snd_load(void *hdr, uint32_t hn, uint8_t *data, uint32_t n);               /* a first sound (no capture yet): a few seconds made up */
