@@ -38,6 +38,7 @@
   <option value="playloop-bta.fwsc">PlayLoop FM BT</option>
   <option value="playloop-bta-tel.fwsc">PlayLoop FM BT · tel (48 kHz)</option>
   <option value="jean-michel.fwsc">Jean-Michel</option>
+  <option value="frasil-bt.fwsc">FRASIL BT</option>
 </select>
 <div id="fw">firmware : on regarde…</div>
 <label class="file">Choisir un autre fichier .fwsc<input id="file" type="file" accept=".fwsc"></label>
@@ -151,7 +152,7 @@ $("go").onclick = async () => {
   let streaming = false;
   try {
     st("choisis le FM-1 dans la liste (NUAGE…, PLAYLOOP… ou JEAN-MICHEL…)", 0);
-    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }, { namePrefix: "PLAYLOOP" }, { namePrefix: "JEAN" }], optionalServices: [SVC] });
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }, { namePrefix: "PLAYLOOP" }, { namePrefix: "JEAN" }, { namePrefix: "FRASIL" }], optionalServices: [SVC] });
     dev.addEventListener("gattserverdisconnected", () => {
       log("déconnecté");
       if (streaming) { st("lien perdu pendant l'installation : le FM-1 attend, appuie encore sur « Connecter et envoyer » (il reprend où il en était)"); $("go").disabled = false; }
