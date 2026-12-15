@@ -53,7 +53,34 @@
 #define UPD_SCRATCH 2048u                      /* then work buffers: a read-back, a frame, the kept sectors' list */
 #define UPD_SLOTS_MAX 120u
 
-extern char _upd_hi[];                         /* (app_bta.ld) the end of this unit's code and constants */
+extern char _upd_hi[];
+
+/* the C library's three this unit's code calls (struct copies): its own, so it reaches only itself (tools/build.py
+ * renames its calls to these) */
+void *upd_memcpy(void *d, const void *s, uint32_t n);
+void *upd_memset(void *d, int c, uint32_t n);
+void *upd_memmove(void *d, const void *s, uint32_t n);
+void *upd_memcpy(void *d, const void *s, uint32_t n)
+{
+    uint8_t *a = d;
+    const uint8_t *b = s;
+    while (n--) *a++ = *b++;
+    return d;
+}
+void *upd_memset(void *d, int c, uint32_t n)
+{
+    uint8_t *a = d;
+    while (n--) *a++ = (uint8_t)c;
+    return d;
+}
+void *upd_memmove(void *d, const void *s, uint32_t n)
+{
+    uint8_t *a = d;
+    const uint8_t *b = s;
+    if (a < b) while (n--) *a++ = *b++;
+    else { a += n; b += n; while (n--) *--a = *--b; }
+    return d;
+}                         /* (app_bta.ld) the end of this unit's code and constants */
 
 static struct upd_hw hw;                       /* (a copy in RAM) */
 static struct upd_info info;
