@@ -1401,25 +1401,28 @@ static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
         s = (h - UAC_FIR_N) & (RS_H - 1u);              /* the window: oldest .. this frame */
         do {
             const int16_t *x = &rs.l[s];                /* R: x[2 * RS_H] */
-            int64_t al = 0, ar = 0;
+            float al = 0.0f, ar = 0.0f;                 /* (in float: 64-bit products among these 16-bit loads leave a
+                                                         * register a bit off now and then, docs/CPU.md: the crash) */
             int32_t yl, yr;
             if (ph < UAC_FIR_L / 2u) {
                 const int32_t *c = UAC_FIR[ph];
                 for (j = UAC_FIR_N; j; j--, x++) {
-                    int32_t t = *c++;
-                    al += (int64_t)t * x[0];
-                    ar += (int64_t)t * x[2u * RS_H];
+                    float t = (float)*c++;
+                    al += t * (float)x[0];
+                    ar += t * (float)x[2u * RS_H];
                 }
             } else {
                 const int32_t *c = &UAC_FIR[UAC_FIR_L - 1u - ph][UAC_FIR_N - 1u];
                 for (j = UAC_FIR_N; j; j--, x++) {
-                    int32_t t = *c--;
-                    al += (int64_t)t * x[0];
-                    ar += (int64_t)t * x[2u * RS_H];
+                    float t = (float)*c--;
+                    al += t * (float)x[0];
+                    ar += t * (float)x[2u * RS_H];
                 }
             }
-            yl = uac_s16((int32_t)((al + (1 << (UAC_FIR_Q - 1))) >> UAC_FIR_Q));
-            yr = uac_s16((int32_t)((ar + (1 << (UAC_FIR_Q - 1))) >> UAC_FIR_Q));
+            al *= 1.0f / (float)(1u << UAC_FIR_Q);
+            ar *= 1.0f / (float)(1u << UAC_FIR_Q);
+            yl = uac_s16((int32_t)(al + (al < 0.0f ? -0.5f : 0.5f)));
+            yr = uac_s16((int32_t)(ar + (ar < 0.0f ? -0.5f : 0.5f)));
 #if FELUCCA_UAC_TONE
             {   /* bench: the triangles at 48 kHz (not resampled), one per output frame */
                 uint32_t t = rs.tone, q = t < 50u ? t : 100u - t, q2 = t < 50u ? 50u - t : t - 50u;

@@ -5,6 +5,10 @@
 #ifndef __PI32V2__
 #include <string.h>                                 /* (host tests; the firmware has its own memset) */
 #endif
+/* The FM-1's CPU leaves a register a bit off now and then when 32 x 32 -> 64-bit multiplies sit among 16-bit loads
+ * (firmware/bsp/docs/CPU.md): the encoder's every 64-bit product goes through this helper of its own, the product
+ * used at once. Those slips were the Bluetooth crashes: a return, a vector one bit off, inside SBC_Encode */
+static __attribute__((noinline, unused)) int64_t sbc_m64(int32_t a, int32_t b) { return (int64_t)a * b; }
 #include "sbc/sbc_analysis.c"
 #include "sbc/sbc_dct.c"
 #include "sbc/sbc_dct_coeffs.c"

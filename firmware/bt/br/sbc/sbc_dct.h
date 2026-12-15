@@ -43,11 +43,11 @@
 s32OutLow=(int32_t)((int32_t)(s16In2)*(int32_t)(s32In1>>15));
 */
 #define SBC_MULT_32_16_SIMPLIFIED(s16In2, s32In1, s32OutLow) \
-  s32OutLow = (int32_t)(((int64_t)(s16In2) * (int64_t)(s32In1)) >> 15);
+  s32OutLow = (int32_t)(sbc_m64((s16In2), (s32In1)) >> 15);
 #if (SBC_IS_64_MULT_IN_IDCT == TRUE)
 #define SBC_MULT_32_32(s32In2, s32In1, s32OutLow)          \
   {                                                        \
-    s64Temp = ((int64_t)s32In2) * ((int64_t)s32In1) >> 31; \
+    s64Temp = sbc_m64(s32In2, s32In1) >> 31;              \
     s32OutLow = (int32_t)s64Temp;                          \
   }
 #endif
@@ -74,8 +74,8 @@ s32OutLow=(int32_t)((int32_t)(s16In2)*(int32_t)(s32In1>>15));
 #if (SBC_IS_64_MULT_IN_IDCT == TRUE)
 #define SBC_MULT_64(s32In1, s32In2, s32OutLow, s32OutHi)                             \
   {                                                                                  \
-    s32OutLow = (int32_t)(((int64_t)s32In1 * (int64_t)s32In2) & 0x00000000FFFFFFFF); \
-    s32OutHi = (int32_t)(((int64_t)s32In1 * (int64_t)s32In2) >> 32);                 \
+    s32OutLow = (int32_t)(sbc_m64(s32In1, s32In2) & 0x00000000FFFFFFFF);             \
+    s32OutHi = (int32_t)(sbc_m64(s32In1, s32In2) >> 32);                             \
   }
 #define SBC_MULT_32_32(s32In2, s32In1, s32OutLow)                    \
   {                                                                  \
