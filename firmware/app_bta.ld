@@ -32,7 +32,7 @@ SECTIONS
     /* the entry, then the update's unit (upd_ble.c): an output section of its own, so its strings are not merged
      * with the rest's (it must reach only itself while the rest is written over) */
     .upd_text : { KEEP(*(.text.crt0)) . = ALIGN(4); _upd_lo = .; *upd_ble.o(.text .text.* .rodata .rodata.*) . = ALIGN(4); _upd_hi = .; } > XIP
-    .text : { *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
+    .text : { _text_lo = .; *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
     .ram_text : { _rt_start = .; KEEP(*(.ram_text*)) . = ALIGN(4);
                   _c1_start = .; KEEP(*(.c1_text*)) . = ALIGN(4); _c1_end = .;
                   _rd_start = .; KEEP(*(.ram_dsp*)) . = ALIGN(4); _rd_end = .; _rt_end = .; } > RAMTEXT AT > XIP

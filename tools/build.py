@@ -274,9 +274,10 @@ def build_app():
         bad = [n for n, a, size in ram_code if int(size, 16) and 0x02000000 <= int(a, 16) < 0x02100000]
         if bad:
             raise SystemExit(f"build: RAM-code sections in XIP: {sorted(set(bad))}")
-    for sect in ("text.bin", "data.bin", "ramtext.bin"):
+    for sect in ("text.bin", "upd_text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
-    *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", *(["-j", ".upd_text"] if BTA else []), "-j", ".text", elf, OUT / "text.bin"),
+    *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
+                               *([("common/bin/objcopy", "-O", "binary", "-j", ".upd_text", elf, OUT / "upd_text.bin")] if BTA else []),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
                                ("common/bin/objdump", "-t", elf),
@@ -287,6 +288,12 @@ def build_app():
     def symv(name):
         return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
     img = bytearray((OUT / "text.bin").read_bytes())
+    if BTA:                         # the entry and the update's unit first (.upd_text), then .text from _text_lo
+        upd = (OUT / "upd_text.bin").read_bytes()
+        gap = symv("_text_lo") - APP_XIP - len(upd)
+        if gap < 0:
+            raise SystemExit(".upd_text overlaps .text")
+        img = bytearray(upd + b"\xff" * gap) + img
     for sect, lname in (("ramtext.bin", "_rt_load"), ("data.bin", "_data_load")):
         load = symv(lname)
         if load % 4:
