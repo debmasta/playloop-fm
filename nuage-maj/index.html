@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111014">
+<title>NUAGE · MAJ</title>
+<style>
+  :root { --bg:#111014; --ink:#ece6ea; --dim:#8d8590; --rose:#d9a7b9; --blue:#a9c3d8; --line:#2a262d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 ui-monospace, "IBM Plex Mono", Menlo, monospace; padding:18px 16px 40px; }
+  h1 { font-size:20px; letter-spacing:.12em; margin:0 0 4px; }
+  .sub { color:var(--dim); margin:0 0 18px; }
+  button, label.file { display:block; width:100%; margin:10px 0; padding:16px; font:inherit; font-size:16px; color:var(--bg);
+           background:var(--rose); border:0; border-radius:10px; text-align:center; }
+  button.alt, label.file { background:var(--blue); }
+  button:disabled { background:var(--line); color:var(--dim); }
+  input[type=file] { display:none; }
+  #fw, #st { margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:10px; }
+  #bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:10px; }
+  #bar > div { height:100%; width:0; background:var(--rose); transition:width .2s; }
+  #log { white-space:pre-wrap; font-size:12px; color:var(--dim); border-top:1px solid var(--line); margin-top:16px; padding-top:10px; }
+  ol { color:var(--dim); padding-left:20px; }
+</style>
+</head>
+<body>
+<h1>NUAGE · MAJ</h1>
+<p class="sub">mise à jour du FM-1 par Bluetooth</p>
+<ol>
+  <li>Sur le FM-1 : GLO deux fois (page Bluetooth), puis PLAY. Il redémarre sur l'écran « NUAGE UPDATE ».</li>
+  <li>Ici : « Connecter », choisis NUAGE dans la liste (pas besoin d'associer).</li>
+  <li>Quand c'est envoyé : PLAY sur le FM-1 pour installer. Il redémarre tout seul.</li>
+</ol>
+<div id="fw">firmware : on regarde…</div>
+<label class="file">Choisir un autre fichier .fwsc<input id="file" type="file" accept=".fwsc"></label>
+<button id="go" disabled>Connecter et envoyer</button>
+<div id="st">pas connecté<div id="bar"><div></div></div></div>
+<div id="log"></div>
+<script>
+const SVC = "03b80e5a-ede8-4b33-a751-6ce34ec4c700", CHR = "7772e5db-3868-4112-a1a9-f2669d106bf3";
+const LO = 0x4000, SECS = 143;
+const $ = (id) => document.getElementById(id);
+let region = null, fwName = "", ch = null, dev = null, waiters = [], got = [];
+
+function log(s) { $("log").textContent = s + "\n" + $("log").textContent; }
+function st(s, frac) { $("st").firstChild.textContent = s; if (frac !== undefined) $("bar").firstChild.style.width = (100 * frac).toFixed(1) + "%"; }
+
+/* ---- the package: .fwsc -> flash.bin -> the app area (as tools/fm1pkg_make.py writes it) */
+function enc(b, off, n) {
+  let k = 0xFFFF;
+  for (let i = 0; i < n; i++) { b[off + i] ^= k & 0xFF; k = ((k << 1) ^ (k & 0x8000 ? 0x1021 : 0)) & 0xFFFF; }
+}
+const T16 = Array.from({ length: 256 }, (_, i) => { let c = i << 8; for (let j = 0; j < 8; j++) c = c & 0x8000 ? (c << 1) ^ 0x1021 : c << 1; return c & 0xFFFF; });
+function crc16(d) { let c = 0; for (const b of d) c = ((c << 8) & 0xFFFF) ^ T16[((c >> 8) ^ b) & 0xFF]; return c; }
+const T32 = Array.from({ length: 256 }, (_, i) => { let c = i; for (let j = 0; j < 8; j++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function crc32(d) { let c = 0xFFFFFFFF; for (const b of d) c = T32[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+function parse(buf) {
+  const raw = new Uint8Array(buf);
+  const lg = new Uint8Array(raw.length - 20);
+  for (let i = 0; i < 20; i++) lg.set(raw.subarray(i * 0x30, i * 0x30 + 0x2F), i * 0x2F);
+  lg.set(raw.subarray(20 * 0x30), 20 * 0x2F);
+  const h = lg.slice(0, 0x40); enc(h, 0, 0x40);
+  const dv = new DataView(h.buffer), nf = dv.getUint16(8, true);
+  let id = "";
+  for (let i = 0; i < 20; i++) { const m = raw[i * 0x30 + 0x2F]; if (m === 0x7D) break; id += String.fromCharCode((m - i - 1) & 0xFF); }
+  for (let i = 0; i < nf; i++) {
+    const e = lg.slice(0x40 + i * 0x50, 0x90 + i * 0x50); enc(e, 0, 0x50);
+    const v = new DataView(e.buffer), c = v.getUint16(4, true), off = v.getUint32(8, true), n = v.getUint32(12, true);
+    const name = String.fromCharCode(...e.subarray(0x40)).replace(/\0.*$/s, "");
+    if (name !== "flash.bin") continue;
+    const fl = lg.subarray(off, off + n);
+    if (crc16(fl) !== c) throw new Error("fichier abîmé (CRC)");
+    if (n < 0x93000) throw new Error("flash.bin trop court");
+    return { id, region: fl.slice(LO, 0x93000) };
+  }
+  throw new Error("pas de flash.bin dedans");
+}
+function take(buf, label) {
+  try {
+    const p = parse(buf);
+    if (!/^FM-1_97/.test(p.id)) throw new Error("pas un firmware NUAGE / PlayLoop (" + p.id + ")");
+    region = p.region; fwName = label;
+    $("fw").textContent = "firmware : " + label + " (" + p.id + ")";
+    $("go").disabled = false;
+  } catch (e) { $("fw").textContent = "firmware : " + e.message; region = null; $("go").disabled = true; }
+}
+fetch("nuage.fwsc", { cache: "no-store" }).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+  .then(b => take(b, "le dernier NUAGE (en ligne)"))
+  .catch(() => { $("fw").textContent = "firmware : pas trouvé en ligne, choisis le fichier nuage.fwsc"; });
+$("file").onchange = async (ev) => { const f = ev.target.files[0]; if (f) take(await f.arrayBuffer(), f.name); };
+
+/* ---- the link: one write per frame, the FM-1 answers in notifications */
+function wait(type, ms = 8000) {
+  const i = got.findIndex(m => m[0] === type.charCodeAt(0));
+  if (i >= 0) return Promise.resolve(got.splice(i, 1)[0]);
+  return new Promise((res, rej) => {
+    const w = { type: type.charCodeAt(0), res };
+    w.t = setTimeout(() => { waiters = waiters.filter(x => x !== w); rej(new Error("pas de réponse (" + type + ")")); }, ms);
+    waiters.push(w);
+  });
+}
+function onNote(ev) {
+  const m = new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset + ev.target.value.byteLength));
+  if (m[0] === 0x77) { st("installation en cours… ne l'éteins pas, il redémarre tout seul (~10 s)", 1); log("le FM-1 écrit"); }
+  if (m[0] === 0x71) { st("annulé sur le FM-1"); }
+  const i = waiters.findIndex(w => w.type === m[0]);
+  if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.t); w.res(m); } else got.push(m);
+}
+async function send(bytes) {
+  if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(bytes);
+  else await ch.writeValue(bytes);
+}
+const u32 = (m, o) => (m[o] | m[o + 1] << 8 | m[o + 2] << 16 | m[o + 3] << 24) >>> 0;
+
+$("go").onclick = async () => {
+  if (!navigator.bluetooth) { st("ce navigateur n'a pas le Bluetooth web : Chrome sur Android (ou Bluefy sur iPhone)"); return; }
+  $("go").disabled = true;
+  try {
+    st("choisis NUAGE dans la liste…", 0);
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }], optionalServices: [SVC] });
+    dev.addEventListener("gattserverdisconnected", () => log("déconnecté"));
+    st("connexion…");
+    const gatt = await dev.gatt.connect();
+    ch = await (await gatt.getPrimaryService(SVC)).getCharacteristic(CHR);
+    ch.addEventListener("characteristicvaluechanged", onNote);
+    await ch.startNotifications();
+    got = [];
+    await send(new Uint8Array([0x48]));                                  // 'H'
+    const h = await wait("h");
+    const slots = h[2], mtu = h[3] | h[4] << 8, chunk = Math.min(240, mtu - 3 - 4);
+    log("connecté à " + dev.name + " : MTU " + mtu + ", " + slots + " secteurs de place");
+    st("on compare avec ce qu'il a déjà…", 0);
+    const per = Math.max(1, Math.min(15, Math.floor((mtu - 6) / 4)));
+    const diff = [];
+    for (let s = 0; s < SECS;) {
+      await send(new Uint8Array([0x54, s, Math.min(per, SECS - s)]));    // 'T'
+      const t = await wait("t");
+      const first = t[1], n = t[2];
+      if (first !== s || !n) throw new Error("table : réponse bizarre");
+      for (let i = 0; i < n; i++)
+        if (u32(t, 3 + 4 * i) !== crc32(region.subarray((s + i) * 4096, (s + i + 1) * 4096))) diff.push(s + i);
+      s += n;
+      st("on compare… " + s + " / " + SECS, s / SECS);
+    }
+    log(diff.length + " secteurs à changer");
+    if (!diff.length) { st("il a déjà ce firmware : rien à faire (HOME sur le FM-1 pour revenir)", 1); return; }
+    if (diff.length > slots) throw new Error("trop de secteurs à la fois (" + diff.length + " > " + slots + ")");
+    await send(new Uint8Array([0x58])); await wait("x");                 // 'X'
+    const t0 = performance.now();
+    for (let k = 0; k < diff.length; k++) {
+      const s = diff[k], data = region.subarray(s * 4096, (s + 1) * 4096), c = crc32(data);
+      for (let tries = 0; ; tries++) {
+        await send(new Uint8Array([0x42, s]));                            // 'B'
+        for (let o = 0; o < 4096; o += chunk) {
+          const part = data.subarray(o, Math.min(4096, o + chunk)), f = new Uint8Array(4 + part.length);
+          f[0] = 0x44; f[1] = s; f[2] = o & 0xFF; f[3] = o >> 8; f.set(part, 4);
+          await send(f);                                                  // 'D'
+        }
+        await send(new Uint8Array([0x45, s, c & 0xFF, (c >>> 8) & 0xFF, (c >>> 16) & 0xFF, c >>> 24]));   // 'E'
+        const e = await wait("e", 15000);
+        if (e[1] === s && e[2]) break;
+        if (tries >= 3) throw new Error("le secteur " + s + " n'arrive pas entier");
+        log("secteur " + s + " : on renvoie");
+      }
+      const kbs = ((k + 1) * 4) / ((performance.now() - t0) / 1000);
+      st("envoi " + (k + 1) + " / " + diff.length + " (" + kbs.toFixed(1) + " Ko/s)", (k + 1) / diff.length);
+    }
+    await send(new Uint8Array([0x43, diff.length]));                      // 'C'
+    const c = await wait("c");
+    if (!c[1]) throw new Error("le FM-1 n'a pas tout (recommence)");
+    st("tout est là ✔  appuie sur PLAY sur le FM-1 pour installer", 1);
+    log("envoyé en " + ((performance.now() - t0) / 1000).toFixed(1) + " s");
+  } catch (e) {
+    st("raté : " + e.message);
+    log(String(e));
+    $("go").disabled = !region;
+  }
+};
+</script>
+</body>
+</html>
