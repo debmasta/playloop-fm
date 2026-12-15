@@ -27,7 +27,8 @@ struct upd_info {
     uint32_t bytes, lost, slots, protect;
 };
 
-/* the radio and the stack (the BLE interrupts' vectors set, held): addr our LE address, trims the radio's */
+/* the radio and the stack (the BLE interrupts' vectors set, held): addr our LE address (0: a random one), trims the
+ * radio's (struct ble_rf_trims; 0: the SDK board's, the rest measured) */
 void upd_ble_start(const struct upd_hw *hw, const uint8_t addr[6], const void *trims);
 void upd_ble_irqs(int on);
 void upd_service(void);                        /* main loop: the frames in */

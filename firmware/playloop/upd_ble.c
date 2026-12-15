@@ -40,6 +40,7 @@
 #undef fm1_crash
 #undef fm1_crash_ctx
 #undef fm1_fault_c
+static void fm1_fault(const fm1_crash_t *c) { (void)c; for (;;) ; }   /* (that unused handler's report: never taken) */
 #include "fm1_time.h"
 #include "fm1_sys.h"
 #include "fm1_lcd_hw.h"
@@ -345,9 +346,17 @@ void upd_ble_start(const struct upd_hw *h, const uint8_t addr[6], const void *tr
     for (i = 0; i < UPD_AREAS && hw.mem[i]; i++) c += (i ? hw.len[i] : hw.len[i] - UPD_RING - UPD_SCRATCH) / 4096u;
     info.slots = c > UPD_SLOTS_MAX ? UPD_SLOTS_MAX : c;
     info.protect = ((uint32_t)(uintptr_t)_upd_hi - 0x02000000u + 4095u) >> 12;
-    ble_init(addr, 1);
-    ble_hw_wl82_attach();                      /* the two vectors, held */
-    ble_hw_wl82_start((const struct ble_rf_trims *)trims);
+    {
+        /* no trims given: the SDK board's values for the three constant records (fm1-base RF-CALIBRATION.md §3.1,
+         * §3.3, §3.4), as Bluetooth audio's (this unit's start-up replays them as they are: as NUAGE 0.8 ran) */
+        static const struct ble_rf_trims SDK_TRIMS = {{0x0B, 0x0B}, {1, 7, 4, 7, 11, 1, 7}, {0}, {0}};
+        uint8_t a[6];
+        if (addr) for (i = 0; i < 6u; i++) a[i] = addr[i];
+        else (void)ble_hw_addr(a);             /* (none kept: a random static address) */
+        ble_init(a, 1);
+        ble_hw_wl82_attach();                  /* the two vectors, held */
+        ble_hw_wl82_start(trims ? (const struct ble_rf_trims *)trims : &SDK_TRIMS);
+    }
     ble_enable(1);
 }
 
