@@ -27,9 +27,7 @@
  * FM-1 -> page, by itself: 'q' (cancelled on the FM-1). */
 #define BLE_RAW_PIPE 1
 #define BLE_LL_TX_RING 512u
-#ifndef BLE_DEVICE_NAME
-#define BLE_DEVICE_NAME "NUAGE"
-#endif
+#include "upd_cfg.h"                           /* the firmware's: BLE_DEVICE_NAME */
 #define BLE_NAME_SEP " "
 #define BLE_API static
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
