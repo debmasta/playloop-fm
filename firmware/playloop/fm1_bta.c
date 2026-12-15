@@ -63,9 +63,8 @@ static int con_word(const char **p, const char *w)
     return 1;
 }
 
-#define BLE_RAW_PIPE 1                          /* the update over BLE (fm1_upd.c), before any ble_cfg.h */
-#define BLE_LL_TX_RING 512u                     /* (the RAM is full; short replies only) */
-#define BLE_DEVICE_NAME "PLAYLOOP"
+#define BLE_RAW_PIPE 1                          /* the update's BLE is upd_ble.c's (a unit of its own): no stand-ins here */
+#define FM1_BLE_NO_ISR 1                        /* (its interrupt entries are upd_ble.c's too) */
 #include "../bt/br/bt_audio.h"
 struct ble_rf_trims;
 static int gb_trims(struct ble_rf_trims *t);
