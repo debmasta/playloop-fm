@@ -151,7 +151,7 @@ $("go").onclick = async () => {
   $("go").disabled = true;
   let streaming = false;
   try {
-    st("choisis le FM-1 dans la liste (NUAGE…, PLAYLOOP… ou JEAN-MICHEL…)", 0);
+    st("choisis le FM-1 dans la liste (NUAGE…, PLAYLOOP…, JEAN-MICHEL… ou FRASIL…)", 0);
     dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }, { namePrefix: "PLAYLOOP" }, { namePrefix: "JEAN" }, { namePrefix: "FRASIL" }], optionalServices: [SVC] });
     dev.addEventListener("gattserverdisconnected", () => {
       log("déconnecté");
