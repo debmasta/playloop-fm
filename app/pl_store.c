@@ -49,6 +49,7 @@ static uint32_t usr_seq;
 static int usr_copy = -1;
 static uint32_t usr_crc PL_POOL, usr_len PL_POOL;   /* what the newest record holds: the same again is not written */
 static uint8_t blob[BLOB_MAX] PL_POOL;
+uint8_t *pl_blob_mem(uint32_t *n) { *n = sizeof blob; return blob; }   /* (the update's boot: free RAM) */
 
 static uint32_t crc32(const void *p, uint32_t n)
 {

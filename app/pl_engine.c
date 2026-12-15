@@ -2169,6 +2169,7 @@ void eng_meter(eng_meter_t *m)
  * big buffers, the song and the undo steps are free RAM there. The i-th area -> its bytes in n, 0: no more */
 uint8_t *pl_undo_mem(int i, uint32_t *n);
 uint8_t *pl_song_mem(uint32_t *n);
+uint8_t *pl_blob_mem(uint32_t *n);
 uint8_t *pl_upd_mem(int i, uint32_t *n)
 {
     switch (i) {
@@ -2176,6 +2177,7 @@ uint8_t *pl_upd_mem(int i, uint32_t *n)
     case 1: *n = sizeof ec_buf; return (uint8_t *)ec_buf;
     case 2: return pl_song_mem(n);
     case 3: *n = sizeof rv_line; return (uint8_t *)rv_line;
-    default: return pl_undo_mem(i - 4, n);
+    case 4: return pl_blob_mem(n);
+    default: return pl_undo_mem(i - 5, n);
     }
 }
