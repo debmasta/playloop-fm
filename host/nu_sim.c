@@ -28,6 +28,7 @@ int plat_bta_rows(void) { return 2; }
 int plat_bta_row(int r, char *name) { strcpy(name, r ? "JBL Go 3" : "WH-1000XM4"); return r ? 2 : 1; }
 int plat_bta_connect(int r) { (void)r; return 0; }
 int plat_bta_connect_upd(int r) { (void)r; return 0; }
+void plat_upd_enter(void) {}
 int plat_battery(void) { return 34; }
 int plat_battery_raw(void) { return 560; }
 int plat_bta_log(int i, char *out, int cap) { if (i > 2) return 0; snprintf(out, cap, "L2CAP channel open 0x0003 0x00%d", 40 + i); return 1; }

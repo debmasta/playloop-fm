@@ -256,7 +256,7 @@ static void bt_controls(const pl_input_t *in)
     if (pressed(in, B_SEQ)) plat_bta_hangup();
     if (pressed(in, B_ARP)) { if (plat_bta_forget(bt_row) == 0) toast("forgotten"); }
     if (in->enc[E_K1]) bt_log = in->enc[E_K1] > 0;   /* K1 right: the stack's last lines, left: the list */
-    if (pressed(in, B_PLAY)) { if (plat_bta_connect_upd(bt_row) < 0) toast("nothing on that row"); else toast("update link: the phone"); }
+    if (pressed(in, B_PLAY)) plat_upd_enter();         /* the update from the phone, over BLE: a boot of its own */
 }
 
 /* ---------------------------------------------------------------- the keys: which clouds sound, at which pitch */
@@ -936,7 +936,7 @@ static void draw_bt(void)
     if (!rows) g_text("SCL: look for headphones", 6, 60, C_INK);
     g_text("FX power  SEL scan  EDIT connect", 6, 206, C_INK);
     g_text("SEQ hang up  ARP forget  (* known)", 6, 220, C_INK);
-    g_text("PLAY: update link (phone)", 6, 192, C_INK);
+    g_text("PLAY: update from the phone (BLE)", 6, 192, C_INK);
 }
 
 static void leds(void)

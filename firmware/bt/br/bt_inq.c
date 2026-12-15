@@ -36,8 +36,9 @@
 #error "BT_AUDIO reads the RF trims from flash (FELUCCA_FLASH)"
 #endif
 
-#if !FELUCCA_BLE
-/* fm1_ble.h carries the BLE driver's two interrupt entries; this build never attaches them */
+#if !FELUCCA_BLE && !BLE_RAW_PIPE
+/* fm1_ble.h carries the BLE driver's two interrupt entries; this build never attaches them (NUAGE: the update's
+ * BLE does, fm1_upd.c) */
 void ble_wl82_event_irq(void) {}
 void ble_wl82_rx_irq(void) {}
 #endif

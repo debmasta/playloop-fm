@@ -138,6 +138,7 @@ int plat_bta_rows(void);
 int plat_bta_row(int r, char *name);     /* name: 17 bytes -> 1 remembered, 2 found, 0 none */
 int plat_bta_connect(int r);             /* 0 connecting, -1 nothing there */
 int plat_bta_connect_upd(int r);
+void plat_upd_enter(void);                    /* NUAGE: reset into the update over Bluetooth LE (fm1_upd.c) */
 int plat_bta_log(int i, char *out, int cap);   /* NUAGE: the Bluetooth stack's last lines (0 the newest) */
 int plat_battery(void);
 int plat_battery_raw(void);              /* NUAGE: the ADC's count, for its calibration */                  /* NUAGE: the battery, 0..100 %, -1 unknown */

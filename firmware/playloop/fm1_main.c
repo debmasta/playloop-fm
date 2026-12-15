@@ -1126,6 +1126,7 @@ int plat_bta_rows(void) { return 0; }
 int plat_bta_row(int r, char *name) { (void)r; name[0] = 0; return 0; }
 int plat_bta_connect(int r) { (void)r; return -1; }
 int plat_bta_connect_upd(int r) { (void)r; return -1; }
+void plat_upd_enter(void) {}
 int plat_bta_log(int i, char *out, int cap) { (void)i, (void)out, (void)cap; return 0; }
 void plat_bta_hangup(void) {}
 int plat_bta_forget(int r) { (void)r; return -1; }
@@ -1390,6 +1391,12 @@ void fm1_cstart(void)
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++) *d = *s;   /* the flash driver, run from RAM */
     fm1_mailbox_clear();
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
+#if PLAYLOOP_BTA
+    if (upd_flag == UPD_MAGIC) {                 /* NUAGE: the Bluetooth page asked for the update over BLE */
+        upd_flag = 0;
+        upd_main();
+    }
+#endif
     pl_fm1_main();
     for (;;)
         ;

@@ -113,6 +113,8 @@ static int con_word(const char **p, const char *w)
     return 1;
 }
 
+#define BLE_RAW_PIPE 1                          /* NUAGE: the update over BLE (fm1_upd.c), before any ble_cfg.h */
+#define BLE_LL_TX_RING 512u                     /* (NUAGE: the RAM is full; short replies only) */
 #include "../bt/br/bt_audio.h"
 struct ble_rf_trims;
 static int gb_trims(struct ble_rf_trims *t);
@@ -554,3 +556,5 @@ const char *plat_bta_status(void)               /* a fresh word (a few seconds),
     return st < 13u ? N[st] : "?";
 }
 const char *plat_bta_rev(void) { return BTA_REV; }
+
+#include "fm1_upd.c"                            /* NUAGE: the update from a phone over Bluetooth LE */
