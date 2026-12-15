@@ -27,16 +27,17 @@
 </head>
 <body>
 <h1>FM-1 · MAJ</h1>
-<p class="sub">NUAGE ou PlayLoop, par Bluetooth</p>
+<p class="sub">NUAGE, PlayLoop, Jean-Michel… par Bluetooth</p>
 <ol>
   <li>Sur le FM-1, NUAGE : GLO deux fois (page Bluetooth), puis PLAY. PlayLoop : SETUP, GLO encore (Bluetooth), K2 deux crans à gauche. Il redémarre sur l'écran « … UPDATE ».</li>
   <li>Ici : choisis ce que tu veux installer, puis « Connecter », et le FM-1 dans la liste (pas besoin d'associer).</li>
-  <li>Quand c'est envoyé : PLAY sur le FM-1 pour installer. Il redémarre tout seul.</li>
+  <li>Après la comparaison : PLAY sur le FM-1 pour lancer l'installation. Ne l'éteins pas, il redémarre tout seul. Si le lien coupe, il attend : réappuie ici, il reprend.</li>
 </ol>
 <select id="pick">
   <option value="nuage.fwsc">NUAGE</option>
   <option value="playloop-bta.fwsc">PlayLoop FM BT</option>
   <option value="playloop-bta-tel.fwsc">PlayLoop FM BT · tel (48 kHz)</option>
+  <option value="jean-michel.fwsc">Jean-Michel</option>
 </select>
 <div id="fw">firmware : on regarde…</div>
 <label class="file">Choisir un autre fichier .fwsc<input id="file" type="file" accept=".fwsc"></label>
@@ -86,7 +87,7 @@ function parse(buf) {
 function take(buf, label) {
   try {
     const p = parse(buf);
-    if (!/^FM-1_97/.test(p.id)) throw new Error("pas un firmware NUAGE / PlayLoop (" + p.id + ")");
+    if (!/^FM-1_/.test(p.id)) throw new Error("pas un firmware FM-1 (" + p.id + ")");
     region = p.region; fwName = label;
     $("fw").textContent = "firmware : " + label + " (" + p.id + ")";
     $("go").disabled = false;
@@ -108,7 +109,7 @@ function wait(type, ms = 8000) {
   const i = got.findIndex(m => m[0] === type.charCodeAt(0));
   if (i >= 0) return Promise.resolve(got.splice(i, 1)[0]);
   return new Promise((res, rej) => {
-    const w = { type: type.charCodeAt(0), res };
+    const w = { type: type.charCodeAt(0), res, rej };
     w.t = setTimeout(() => { waiters = waiters.filter(x => x !== w); rej(new Error("pas de réponse (" + type + ")")); }, ms);
     waiters.push(w);
   });
@@ -116,7 +117,7 @@ function wait(type, ms = 8000) {
 function onNote(ev) {
   const m = new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset + ev.target.value.byteLength));
   if (m[0] === 0x77) { st("installation en cours… ne l'éteins pas, il redémarre tout seul (~10 s)", 1); log("le FM-1 écrit"); }
-  if (m[0] === 0x71) { st("annulé sur le FM-1"); }
+  if (m[0] === 0x71) { st("annulé sur le FM-1"); waiters.splice(0).forEach(w => { clearTimeout(w.t); w.rej && w.rej(new Error("annulé sur le FM-1")); }); }
   const i = waiters.findIndex(w => w.type === m[0]);
   if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.t); w.res(m); } else got.push(m);
 }
@@ -126,23 +127,46 @@ async function send(bytes) {
 }
 const u32 = (m, o) => (m[o] | m[o + 1] << 8 | m[o + 2] << 16 | m[o + 3] << 24) >>> 0;
 
+async function sendSector(s, chunk) {
+  const data = region.subarray(s * 4096, (s + 1) * 4096), c = crc32(data);
+  for (let tries = 0; ; tries++) {
+    await send(new Uint8Array([0x42, s]));                              // 'B'
+    for (let o = 0; o < 4096; o += chunk) {
+      const part = data.subarray(o, Math.min(4096, o + chunk)), f = new Uint8Array(4 + part.length);
+      f[0] = 0x44; f[1] = s; f[2] = o & 0xFF; f[3] = o >> 8; f.set(part, 4);
+      await send(f);                                                    // 'D'
+    }
+    await send(new Uint8Array([0x45, s, c & 0xFF, (c >>> 8) & 0xFF, (c >>> 16) & 0xFF, c >>> 24]));   // 'E'
+    const e = await wait("e", 20000);
+    if (e[1] === s && e[2] === 1) return;
+    if (e[2] === 2) throw new Error("le FM-1 n'arrive pas à écrire le secteur " + s + " (flash)");
+    if (tries >= 3) throw new Error("le secteur " + s + " n'arrive pas entier");
+    log("secteur " + s + " : on renvoie");
+  }
+}
+
 $("go").onclick = async () => {
   if (!navigator.bluetooth) { st("ce navigateur n'a pas le Bluetooth web : Chrome sur Android (ou Bluefy sur iPhone)"); return; }
   $("go").disabled = true;
+  let streaming = false;
   try {
-    st("choisis le FM-1 dans la liste (NUAGE… ou PLAYLOOP…)", 0);
-    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }, { namePrefix: "PLAYLOOP" }], optionalServices: [SVC] });
-    dev.addEventListener("gattserverdisconnected", () => log("déconnecté"));
+    st("choisis le FM-1 dans la liste (NUAGE…, PLAYLOOP… ou JEAN-MICHEL…)", 0);
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }, { namePrefix: "PLAYLOOP" }, { namePrefix: "JEAN" }], optionalServices: [SVC] });
+    dev.addEventListener("gattserverdisconnected", () => {
+      log("déconnecté");
+      if (streaming) { st("lien perdu pendant l'installation : le FM-1 attend, appuie encore sur « Connecter et envoyer » (il reprend où il en était)"); $("go").disabled = false; }
+    });
     st("connexion…");
     const gatt = await dev.gatt.connect();
     ch = await (await gatt.getPrimaryService(SVC)).getCharacteristic(CHR);
     ch.addEventListener("characteristicvaluechanged", onNote);
     await ch.startNotifications();
-    got = [];
+    got = []; waiters = [];
     await send(new Uint8Array([0x48]));                                  // 'H'
     const h = await wait("h");
-    const slots = h[2], mtu = h[3] | h[4] << 8, chunk = Math.min(240, mtu - 3 - 4);
-    log("connecté à " + dev.name + " : MTU " + mtu + ", " + slots + " secteurs de place");
+    const ver = h[1], slots = h[2], mtu = h[3] | h[4] << 8, chunk = Math.min(240, mtu - 3 - 4);
+    const protect = ver >= 2 ? h[5] : 0, resumed = ver >= 2 && h[6];
+    log("connecté à " + dev.name + " : MTU " + mtu + ", " + slots + " secteurs de place" + (ver >= 2 ? ", écriture au fil de l'eau" : "") + (resumed ? " (reprise)" : ""));
     st("on compare avec ce qu'il a déjà…", 0);
     const per = Math.max(1, Math.min(15, Math.floor((mtu - 6) / 4)));
     const diff = [];
@@ -157,35 +181,41 @@ $("go").onclick = async () => {
       st("on compare… " + s + " / " + SECS, s / SECS);
     }
     log(diff.length + " secteurs à changer");
-    if (!diff.length) { st("il a déjà ce firmware : rien à faire (HOME sur le FM-1 pour revenir)", 1); return; }
-    if (diff.length > slots) throw new Error("trop de secteurs à la fois (" + diff.length + " > " + slots + ")");
-    await send(new Uint8Array([0x58])); await wait("x");                 // 'X'
+    if (!diff.length && !resumed) { st("il a déjà ce firmware : rien à faire (HOME sur le FM-1 pour revenir)", 1); return; }
     const t0 = performance.now();
-    for (let k = 0; k < diff.length; k++) {
-      const s = diff[k], data = region.subarray(s * 4096, (s + 1) * 4096), c = crc32(data);
-      for (let tries = 0; ; tries++) {
-        await send(new Uint8Array([0x42, s]));                            // 'B'
-        for (let o = 0; o < 4096; o += chunk) {
-          const part = data.subarray(o, Math.min(4096, o + chunk)), f = new Uint8Array(4 + part.length);
-          f[0] = 0x44; f[1] = s; f[2] = o & 0xFF; f[3] = o >> 8; f.set(part, 4);
-          await send(f);                                                  // 'D'
-        }
-        await send(new Uint8Array([0x45, s, c & 0xFF, (c >>> 8) & 0xFF, (c >>> 16) & 0xFF, c >>> 24]));   // 'E'
-        const e = await wait("e", 15000);
-        if (e[1] === s && e[2]) break;
-        if (tries >= 3) throw new Error("le secteur " + s + " n'arrive pas entier");
-        log("secteur " + s + " : on renvoie");
+    if (ver < 2) {                                                       // (an older NUAGE / PlayLoop: all into RAM, then PLAY)
+      if (diff.length > slots) throw new Error("trop gros pour ce firmware-là (" + diff.length + " secteurs > " + slots + ") : passe d'abord ton FM-1 au dernier NUAGE");
+      await send(new Uint8Array([0x58])); await wait("x");               // 'X'
+      for (let k = 0; k < diff.length; k++) {
+        await sendSector(diff[k], chunk);
+        st("envoi " + (k + 1) + " / " + diff.length + " (" + (((k + 1) * 4) / ((performance.now() - t0) / 1000)).toFixed(1) + " Ko/s)", (k + 1) / diff.length);
       }
-      const kbs = ((k + 1) * 4) / ((performance.now() - t0) / 1000);
-      st("envoi " + (k + 1) + " / " + diff.length + " (" + kbs.toFixed(1) + " Ko/s)", (k + 1) / diff.length);
+      await send(new Uint8Array([0x43, diff.length]));                    // 'C'
+      const c = await wait("c");
+      if (!c[1]) throw new Error("le FM-1 n'a pas tout (recommence)");
+      st("tout est là ✔  appuie sur PLAY sur le FM-1 pour installer", 1);
+      return;
     }
-    await send(new Uint8Array([0x43, diff.length]));                      // 'C'
-    const c = await wait("c");
-    if (!c[1]) throw new Error("le FM-1 n'a pas tout (recommence)");
-    st("tout est là ✔  appuie sur PLAY sur le FM-1 pour installer", 1);
-    log("envoyé en " + ((performance.now() - t0) / 1000).toFixed(1) + " s");
+    const kept = diff.filter(s => s < protect), live = diff.filter(s => s >= protect);
+    if (kept.length + 1 > slots) throw new Error("pas assez de place pour la tête du firmware");
+    await send(new Uint8Array([0x47, Math.min(255, diff.length), kept.length]));   // 'G'
+    if (!resumed) st("appuie sur PLAY sur le FM-1 pour lancer l'installation (HOME : annuler)", 0);
+    const g = await wait("g", 180000);
+    if (!g[1]) throw new Error("le FM-1 refuse (pas assez de place)");
+    streaming = true;
+    const order = live.concat(kept);                                     // (the head last: it holds the FM-1's own update code)
+    for (let k = 0; k < order.length; k++) {
+      await sendSector(order[k], chunk);
+      st("installation " + (k + 1) + " / " + order.length + " (" + (((k + 1) * 4) / ((performance.now() - t0) / 1000)).toFixed(1) + " Ko/s) : ne l'éteins pas", (k + 1) / order.length);
+    }
+    await send(new Uint8Array([0x43]));                                  // 'C'
+    const c = await wait("c", 15000);
+    if (!c[1]) throw new Error("il manque un bout de la tête : appuie encore sur « Connecter et envoyer »");
+    streaming = false;
+    st("installé ✔  le FM-1 finit et redémarre tout seul", 1);
+    log("en " + ((performance.now() - t0) / 1000).toFixed(1) + " s");
   } catch (e) {
-    st("raté : " + e.message);
+    st((streaming ? "coupé pendant l'installation : le FM-1 attend, appuie encore sur « Connecter et envoyer » (il reprend). " : "raté : ") + e.message);
     log(String(e));
     $("go").disabled = !region;
   }
