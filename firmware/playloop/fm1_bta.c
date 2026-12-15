@@ -402,5 +402,9 @@ const char *plat_bta_rev(void) { return BTA_REV; }
 uint8_t *pl_upd_mem(int i, uint32_t *n);
 #define UPD_NAME "PLAYLOOP"
 #define UPD_GFX_RESET() g_noclip()
-static uint8_t *upd_mem(int i, uint32_t *n) { return pl_upd_mem(i, n); }
+static uint8_t *upd_mem(int i, uint32_t *n)    /* the engine's areas, then Bluetooth audio's ring (not started) */
+{
+    if (i == 7) { *n = sizeof gb_ring; return (uint8_t *)gb_ring; }
+    return i < 7 ? pl_upd_mem(i, n) : 0;
+}
 #include "fm1_upd.c"
