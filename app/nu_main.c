@@ -32,7 +32,23 @@ static uint32_t prev_buttons, prev_keys, now, toast_until;
 static char toast_s[40];
 #define K_FREEZE 25                              /* the last black key, F#5: freeze, at once (held: while held, tap: latched) */
 static int freeze_latched, want_detect, bt_log, fx_held, fk_held, pf_sel = PF_REPEAT;
-static int pf_to;                                         /* 0.7: the effects go on stream pf_to (4: all of them) */
+static int pf_to;
+static const char *const PF_NAMES[PF_N] = {"FREEZE", "REPEAT", "BACK", "TAPE", "OCT +", "OCT -", "CHAOS", "SWARM",
+                                           "CRUSH", "GATE", "THROW", "SPACE"};
+static int cyc(int v, int d, int n);
+static int fx_ok(int t) { char v[16]; return t >= 0 && t < PF_N * 4 && nu_pf_param(t >> 2, t & 3, v, sizeof v) != 0; }
+static int fx_next(int t, int d)                          /* the next effect knob an LFO can take (LD_FX) */
+{
+    int i;
+    for (i = 0; i < PF_N * 4; i++) { t = cyc(t, d, PF_N * 4); if (fx_ok(t)) return t; }
+    return t;
+}
+static void fx_tname(int t, char *b, int cap)             /* "THROW TIME" */
+{
+    char v[16];
+    const char *k = fx_ok(t) ? nu_pf_param(t >> 2, t & 3, v, sizeof v) : "?";
+    g_fmt(b, cap, "%s %s", PF_NAMES[(t >> 2) % PF_N], k);
+}                                         /* 0.7: the effects go on stream pf_to (4: all of them) */
 static uint32_t fk_t0;
 static uint32_t pf_held, pf_latched, pf_consumed, pf_keys, pf_t0[PF_N];
 static int white_of(int i)                       /* key i (0 = F3): its white key's index, -1 a black one */
@@ -196,10 +212,16 @@ static void knob(int k, int d)
             if (k == 0) o->rate = o->sync ? steps(o->rate, d, 10) : stepf(o->rate, d, 0.01f);
             if (k == 1) o->shape = (uint8_t)cyc(o->shape, d > 0 ? 1 : -1, NLS_N);
             if (k == 2) o->depth = bipf(o->depth, d, 0.02f);
-            if (k == 3) o->dest = (uint8_t)cyc(o->dest, d > 0 ? 1 : -1, LD_N);
+            if (k == 3) {
+                int was = o->dest;
+                o->dest = (uint8_t)cyc(o->dest, d > 0 ? 1 : -1, LD_N);
+                if (o->dest == LD_FX && (was != LD_FX || !fx_ok(o->target))) o->target = (uint8_t)(PF_THROW * 4);   /* (THROW TIME first) */
+                if (o->dest != LD_FX && o->target > NU_STREAMS) o->target = NU_STREAMS;
+            }
         } else {
             if (k == 0) { o->sync = d > 0; if (o->sync) o->rate = steps(o->rate, 0, 10); }
-            if (k == 3) o->target = (uint8_t)cyc(o->target, d > 0 ? 1 : -1, NU_STREAMS + 1);
+            if (k == 3) o->target = (uint8_t)(o->dest == LD_FX ? fx_next(o->target, d > 0 ? 1 : -1)
+                                                               : cyc(o->target, d > 0 ? 1 : -1, NU_STREAMS + 1));
         }
         break;
     case P_SCALE:
@@ -763,13 +785,13 @@ static void draw_fx(void)
 }
 
 /* LFO: both, as they moved lately (the selected one bold), what each moves */
-static const char *const LD_NAMES[LD_N] = {"OFF", "POS", "SIZE", "DENS", "PITCH", "SPRAY", "WIDTH", "LEVEL", "FILTER", "RESO", "TIME", "FEEDBK", "ROOM"};
+static const char *const LD_NAMES[LD_N] = {"OFF", "POS", "SIZE", "DENS", "PITCH", "SPRAY", "WIDTH", "LEVEL", "FILTER", "RESO", "TIME", "FEEDBK", "ROOM", "FX"};
 static const char *const LS_NAMES[NLS_N] = {"SINE", "TRI", "SAW", "RAMP", "SQUARE", "S&H", "DRIFT"};
 static int8_t lfo_hist[NU_LFOS][NU_WAVE_W / 2];
 static uint8_t lfo_hw;
 static void draw_lfo(void)
 {
-    static const char *const N1[4] = {"RATE", "SHAPE", "DEPTH", "DEST"}, *const N2[4] = {"SYNC", "", "", "STREAM"};
+    static const char *const N1[4] = {"RATE", "SHAPE", "DEPTH", "DEST"}, *const N2[4] = {"SYNC", "", "", "STREAM"}, *const N2F[4] = {"SYNC", "", "", "KNOB"};
     char v[4][12], b[32], rb[16];
     float f[4];
     uint8_t bp[4] = {0, 0, 0, 0};
@@ -792,9 +814,11 @@ static void draw_lfo(void)
         const nu_lfo_t *q = &NP.lfo[k];
         int y = Y_LANE + 4 + k * 18;
         if (k == lfo_sel) overlay(0, y - 2, GW, 16);
-        if (q->target >= NU_STREAMS) g_fmt(rb, sizeof rb, "ALL");
+        if (q->dest == LD_FX) fx_tname(q->target, rb, sizeof rb);
+        else if (q->target >= NU_STREAMS) g_fmt(rb, sizeof rb, "ALL");
         else g_fmt(rb, sizeof rb, "S%d", q->target + 1);
-        g_fmt(b, sizeof b, "%d %s > %s %s", k + 1, LS_NAMES[q->shape], LD_NAMES[q->dest], q->dest && q->dest < LD_FILTER ? rb : "");
+        if (q->dest == LD_FX) g_fmt(b, sizeof b, "%d %s > %s", k + 1, LS_NAMES[q->shape], rb);
+        else g_fmt(b, sizeof b, "%d %s > %s %s", k + 1, LS_NAMES[q->shape], LD_NAMES[q->dest], q->dest && q->dest < LD_FILTER ? rb : "");
         g_text(b, 6, y + 2, C_INK);
         g_text_r(nu_lfo_rate_name(q, rb, sizeof rb), GW - 6, y + 2, C_INK);
     }
@@ -804,12 +828,13 @@ static void draw_lfo(void)
         g_fmt(v[0], 12, "%s", nu_lfo_rate_name(o, rb, sizeof rb)); g_fmt(v[1], 12, "%s", LS_NAMES[o->shape]);
         g_fmt(v[2], 12, "%+d", (int)(o->depth * 100.0f)); g_fmt(v[3], 12, "%s", LD_NAMES[o->dest]);
     } else {
-        f[0] = o->sync ? 1.0f : 0.0f; f[3] = (float)o->target / (float)NU_STREAMS;
+        f[0] = o->sync ? 1.0f : 0.0f; f[3] = o->dest == LD_FX ? (float)o->target / (float)(PF_N * 4 - 1) : (float)o->target / (float)NU_STREAMS;
         g_fmt(v[0], 12, "%s", o->sync ? "ON" : "OFF");
-        if (o->target >= NU_STREAMS) g_fmt(v[3], 12, "ALL"); else g_fmt(v[3], 12, "S%d", o->target + 1);
+        if (o->dest == LD_FX) fx_tname(o->target, v[3], 12);
+        else if (o->target >= NU_STREAMS) g_fmt(v[3], 12, "ALL"); else g_fmt(v[3], 12, "S%d", o->target + 1);
     }
     g_fmt(b, sizeof b, "LFO %d%s", lfo_sel + 1, o->sync ? "  SYNC" : "");
-    knob_panel(b, edit2 ? N2 : N1, v, f, bp, "SELECT: LFO 1/2   SEQ: on the beat");
+    knob_panel(b, edit2 ? (o->dest == LD_FX ? N2F : N2) : N1, v, f, bp, "SELECT: LFO 1/2   SEQ: on the beat");
 }
 
 /* KEYS: the four clouds the keys can hold, how loud each is now, at which note */

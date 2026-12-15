@@ -32,12 +32,13 @@ typedef struct {
 
 enum { K_TRANSPOSE, K_MONO, K_POLY };
 enum { LD_OFF, LD_POS, LD_SIZE, LD_DENS, LD_PITCH, LD_SPRAY, LD_WIDTH, LD_LEVEL,       /* a stream's (or all four) */
-       LD_FILTER, LD_RESO, LD_TIME, LD_FEEDBACK, LD_ROOM, LD_N };                       /* the whole */
+       LD_FILTER, LD_RESO, LD_TIME, LD_FEEDBACK, LD_ROOM,                              /* the whole */
+       LD_FX, LD_N };                       /* 0.7: a PERFORM effect's knob (target: effect x 4 + knob) */
 enum { NLS_SINE, NLS_TRI, NLS_SAW, NLS_RAMP, NLS_SQUARE, NLS_SH, NLS_DRIFT, NLS_N };
 typedef struct {
     float rate;                          /* 0..1: 0.02 .. 20 Hz, or along the divisions (sync) */
     float depth;                         /* -1..1 */
-    uint8_t shape, dest, target, sync;   /* target: the stream 0..3, 4 all of them */
+    uint8_t shape, dest, target, sync;   /* target: the stream 0..3, 4 all of them (LD_FX: effect x 4 + knob) */
 } nu_lfo_t;
 
 typedef struct {

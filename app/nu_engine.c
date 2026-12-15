@@ -14,7 +14,8 @@ static uint32_t pfx_prev;
 static float tape_semis, wob_ph, gate_g = 1.0f, crush_l, crush_r, rep_semis, hall_l, hall_r, hall_pl, hall_pr, hall_in, hall_hp;
 static float repeat_head[NU_STREAMS];
 static uint32_t crush_c, hall_c;
-#define PP(e, k) (NP.pfp[e][k])
+static float pfm[PF_N][4];               /* the effects' knobs this block: NP.pfp and the LFOs on them */
+#define PP(e, k) (pfm[e][k])
 #define PFX(b) ((fx >> (b)) & 1u)
 #define TG(b, k) ((nu_pf_tgt[b] >> (k)) & 1u)                 /* effect b works on stream k */
 #define PFS(b, k) (PFX(b) && TG(b, k))
@@ -574,6 +575,17 @@ void nu_engine_render(float *l, float *r, int n)
     b1 = beat_get();
     if (b1 < b0) b1 += 3072.0f;
     lfo_run(n);
+    {   /* the effects' knobs, with what the LFOs add (LD_FX) */
+        int a, c;
+        for (a = 0; a < PF_N; a++) for (c = 0; c < 4; c++) pfm[a][c] = NP.pfp[a][c];
+        for (k = 0; k < NU_LFOS; k++) {
+            const nu_lfo_t *o = &NP.lfo[k];
+            if (o->dest == LD_FX && o->depth != 0.0f && o->target < PF_N * 4) {
+                float *u = &pfm[o->target >> 2][o->target & 3];
+                *u = pl_clampf(*u + LR[k].v * o->depth * 0.5f, 0.0f, 1.0f);
+            }
+        }
+    }
     {   /* the performance effects: what changes as one comes on (the live grains too), the tape's slide */
         uint32_t fx = nu_pfx, on = fx & ~pfx_prev, kk;
         float bsp = pl_exp2f((PP(PF_REVERSE, 0) - 0.5f) * 2.0f);
@@ -610,7 +622,7 @@ void nu_engine_render(float *l, float *r, int n)
     for (k = 0; k < NU_LFOS; k++) {
         const nu_lfo_t *o = &NP.lfo[k];
         float x = LR[k].v * o->depth;
-        if (o->dest == LD_OFF || o->dest >= LD_N || o->depth == 0.0f) continue;
+        if (o->dest == LD_OFF || o->dest >= LD_FX || o->depth == 0.0f) continue;
         if (o->dest < LD_FILTER) {
             if (o->target >= NU_STREAMS) { for (i = 0; i < NU_STREAMS; i++) mod[o->dest][i] += x; }
             else mod[o->dest][o->target] += x;

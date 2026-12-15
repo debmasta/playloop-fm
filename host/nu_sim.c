@@ -190,5 +190,18 @@ int main(void)
         run(1500); shot("perform_all.ppm"); wav_part("t_fx_stream.wav", "crush on all");
         printf("nan %d\n", nan_seen);
     }
+    /* 0.7: an LFO on an effect's knob (THROW's time), seen on the LFO page */
+    {
+        int i;
+        press(B_FX);                                            /* (PERFORM off) */
+        press(B_LFO);
+        for (i = 0; i < LD_FX; i++) { in.enc[E_K4] = 1; pl_app_frame(&in, ms += 17); } in.enc[E_K4] = 0;
+        NP.lfo[0].depth = 0.8f; NP.lfo[0].rate = 0.5f;
+        printf("lfo 1: dest %d target %d (THROW TIME = %d)\n", NP.lfo[0].dest, NP.lfo[0].target, PF_THROW * 4);
+        run(2000); shot("lfo_fx.ppm"); wav_part("t_lfo_fx.wav", "LFO on THROW time");
+        in.buttons = 1u << B_EDIT; in.enc[E_K4] = 1; pl_app_frame(&in, ms += 17); in.enc[E_K4] = 0; pl_app_frame(&in, ms += 17);
+        shot("lfo_fx_edit.ppm"); in.buttons = 0;
+        printf("lfo 1: target %d  nan %d\n", NP.lfo[0].target, nan_seen);
+    }
     return 0;
 }
