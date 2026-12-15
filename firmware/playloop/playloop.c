@@ -55,6 +55,11 @@
 #include "fm1_audio.h"
 #include "fm1_adc.h"
 #include "fm1_lcd_hw.h"
+#if PLAYLOOP_BTA                                /* the update over Bluetooth LE (fm1_upd.c) writes the app area, only then */
+static volatile uint8_t fl_app_open;
+#define FL_RANGE_OK(off, n) (FL_STORE_OK(off, n) || FL_XDATA_OK(off, n) || FL_IN(off, n, FL_OTA_LO, FL_OTA_HI) || \
+                             (fl_app_open && FL_IN(off, n, 0x4000u, 0x93000u)))
+#endif
 #include "fm1_flash.h"
 #include "../bsp/chip/libc.c"
 #include "../bsp/chip/usb.c"

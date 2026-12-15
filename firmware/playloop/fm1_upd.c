@@ -2,7 +2,8 @@
 /* NUAGE: the firmware update from a phone over Bluetooth LE (included by fm1_bta.c).
  *
  * A boot of its own (UPDATE on the Bluetooth page: a mark in .noinit, a reset): no sound, no USB; the radio runs
- * Optimist's own BLE stack (firmware/bt/ble, route C, verified on an FM-1 there) as a peripheral "NUAGE XXXX". The
+ * Optimist's own BLE stack (firmware/bt/ble, route C, verified on an FM-1 there) as a peripheral "NUAGE XXXX"
+ * ("PLAYLOOP XXXX"). The
  * BLE-MIDI characteristic is a plain byte pipe (BLE_RAW_PIPE): a web page (Web Bluetooth) writes frames, the FM-1
  * answers in notifications.
  *
@@ -21,13 +22,15 @@
  *   'X'                          forget everything        -> 'x'
  * FM-1 -> page, by itself: 'w' (writing now: the link goes), 'q' (cancelled on the FM-1). */
 
-#include "nu.h"                                /* NU_BYTES, nu_buf: the sound's pool */
+/* The firmware that includes this gives, before it: UPD_NAME ("NUAGE"), UPD_GFX_RESET() (the canvas back to plain
+ * two colours), and upd_mem(i, &n): the i-th RAM area free in this boot (its bytes in n; 0: no more), the first at
+ * least 16 KB: the received frames and the main loop's work buffers, then the sectors */
 #define UPD_MAGIC 0x55504431u                  /* "UPD1" */
 #define UPD_LO 0x4000u
 #define UPD_SECS 143u                          /* (0x93000 - 0x4000) / 4096 */
 #define UPD_RING 8192u                         /* the received frames, at the start of the pool's sound buffer */
 #define UPD_SCRATCH 2048u                      /* then the main loop's work buffers (the RAM is full) */
-#define UPD_SLOTS ((NU_BYTES - UPD_RING - UPD_SCRATCH) / 4096u)
+#define UPD_SLOTS_MAX 120u                     /* (the slot numbers are bytes) */
 
 static volatile uint32_t upd_flag __attribute__((section(".noinit")));
 
@@ -114,13 +117,32 @@ static struct {
     uint8_t st;                                /* UPD_* */
     uint8_t n;                                 /* slots used */
     uint8_t slot_of[UPD_SECS];                 /* sector -> slot + 1 (0: none) */
-    uint8_t sec_of[UPD_SLOTS], ok[UPD_SLOTS];
+    uint8_t sec_of[UPD_SLOTS_MAX], ok[UPD_SLOTS_MAX];
     uint8_t n_ok;
     uint32_t bytes;
     char msg[40];
 } upd;
 enum { UPD_WAIT, UPD_RECV, UPD_READY, UPD_FAIL };
-static uint8_t *upd_slot(uint32_t s) { return upd_rx + UPD_RING + UPD_SCRATCH + s * 4096u; }
+static uint32_t upd_nslots;
+static uint8_t *upd_slot(uint32_t s)           /* slot s: the first area after the frames and the scratch, then the others */
+{
+    uint32_t i, n, k;
+    uint8_t *m;
+    for (i = 0; (m = upd_mem((int)i, &n)) != 0; i++) {
+        if (!i) { m += UPD_RING + UPD_SCRATCH; n -= UPD_RING + UPD_SCRATCH; }
+        k = n / 4096u;
+        if (s < k) return m + s * 4096u;
+        s -= k;
+    }
+    return 0;
+}
+static uint32_t upd_count_slots(void)
+{
+    uint32_t i, n, c = 0;
+    uint8_t *m;
+    for (i = 0; (m = upd_mem((int)i, &n)) != 0; i++) c += (i ? n : n - UPD_RING - UPD_SCRATCH) / 4096u;
+    return c > UPD_SLOTS_MAX ? UPD_SLOTS_MAX : c;
+}
 
 static void upd_forget(void)
 {
@@ -138,7 +160,7 @@ static void upd_frame(const uint8_t *p, uint32_t n)
     switch (p[0]) {
     case 'H': {
         uint16_t m = ble_att_mtu();
-        r[0] = 'h'; r[1] = 1; r[2] = (uint8_t)UPD_SLOTS; r[3] = (uint8_t)m; r[4] = (uint8_t)(m >> 8);
+        r[0] = 'h'; r[1] = 1; r[2] = (uint8_t)upd_nslots; r[3] = (uint8_t)m; r[4] = (uint8_t)(m >> 8);
         upd_send(r, 5);
         return;
     }
@@ -161,7 +183,7 @@ static void upd_frame(const uint8_t *p, uint32_t n)
     case 'B':
         if (sec >= UPD_SECS || upd.st == UPD_READY) return;
         if (!upd.slot_of[sec]) {
-            if (upd.n >= UPD_SLOTS) { upd.st = UPD_FAIL; g_fmt(upd.msg, sizeof upd.msg, "TOO BIG"); return; }
+            if (upd.n >= upd_nslots) { upd.st = UPD_FAIL; g_fmt(upd.msg, sizeof upd.msg, "TOO BIG"); return; }
             upd.sec_of[upd.n] = (uint8_t)sec;
             upd.ok[upd.n] = 0;
             upd.slot_of[sec] = (uint8_t)(++upd.n);
@@ -233,32 +255,24 @@ FM1_INLINE void upd_reboot_inl(void)           /* fm1_reboot: P33 "or" PR_PWR, 0
     fm1__p33_xfer_inl(0x10);
     FM1_P33_CON &= ~((1u << 0) | (1u << 8));
 }
-static RAMFN void upd_write_ram(const struct upd_job *job, uint32_t n)
+static RAMFN void upd_write_ram(const struct upd_job *job, uint32_t n, uint8_t *chk)
 {
-    fl_saved_t s;
     uint32_t j, took;
-    if (fl_enter(&s)) return;                  /* (continuous-read XIP: nothing done, back to the caller) */
+    fl_app_open = 1;                           /* (the RAM driver may write the app area now: playloop.c FL_RANGE_OK) */
     for (j = 0; j < n; j++) {
         uint32_t off = job[j].off, tries, p, i;
         const uint8_t *src = job[j].src;
-        if (off < 0x4000u || off >= 0x93000u || (off & 0xFFFu)) continue;
         for (tries = 0; tries < 3u; tries++) {
             int bad = 0;
             fm1_wdt_feed_inl();
-            fl_wren();
-            fl_cs(0); fl_tx(0x20); fl_addr(off); fl_cs(1);
-            (void)fl_wait_ready(500000u, &took);
-            for (p = 0; p < 4096u; p += 256u) {
-                fl_wren();
-                fl_cs(0); fl_tx(0x02); fl_addr(off + p);
-                for (i = 0; i < 256u; i++) fl_tx(src[p + i]);
-                fl_cs(1);
-                (void)fl_wait_ready(10000u, &took);
-            }
+            if (fl_erase4k_ram(off, &took)) bad = 1;
+            for (p = 0; p < 4096u && !bad; p += 256u)
+                if (fl_prog_ram(off + p, src + p, 256u, &took)) bad = 1;
             fm1_wdt_feed_inl();
-            fl_cs(0); fl_tx(0x0B); fl_addr(off); fl_tx(0xFF);
-            for (i = 0; i < 4096u; i++) if (fl_rx() != src[i]) bad = 1;
-            fl_cs(1);
+            for (p = 0; p < 4096u && !bad; p += 256u) {
+                (void)fl_read_ram(off + p, chk, 256u);
+                for (i = 0; i < 256u; i++) if (chk[i] != src[p + i]) bad = 1;
+            }
             if (!bad) break;
         }
     }
@@ -269,14 +283,13 @@ static RAMFN void upd_write_ram(const struct upd_job *job, uint32_t n)
 
 static void upd_write(void)
 {
-    struct upd_job *job = (struct upd_job *)(void *)(upd_rx + UPD_RING + 1024u);   /* (scratch: 8 x 69 bytes) */
+    struct upd_job *job = (struct upd_job *)(void *)(upd_rx + UPD_RING + 1024u);   /* (scratch: 8 bytes a slot) */
     uint32_t s, k = 0, sec;
     for (sec = 0; sec < UPD_SECS; sec++)       /* in address order; the app area's head sector last */
         if (sec && (s = upd.slot_of[sec]) != 0u) { job[k].off = UPD_LO + sec * 4096u; job[k].src = upd_slot(s - 1u); k++; }
     if ((s = upd.slot_of[0]) != 0u) { job[k].off = UPD_LO; job[k].src = upd_slot(s - 1u); k++; }
     __asm__ volatile("cli" ::: "memory");
-    FL_FAR(upd_write_ram)(job, k);
-    __asm__ volatile("csync\n\tsti" ::: "memory");   /* (only if the flash could not be taken: nothing written) */
+    FL_FAR(upd_write_ram)(job, k, upd_rx + UPD_RING);   /* (never comes back: the FM-1 resets) */
 }
 
 /* ---- the screen */
@@ -284,7 +297,7 @@ static void upd_draw(uint32_t ms)
 {
     char b[44];
     g_clear(C_INK);
-    g_caps("NUAGE UPDATE", 8, 8, 3, C_PAPER);
+    g_caps(UPD_NAME " UPDATE", 8, 8, 3, C_PAPER);
     g_caps("BLUETOOTH LE  V" PL_VERSION, 8, 40, 2, C_PAPER);
     {
         const uint8_t *v;
@@ -307,7 +320,7 @@ static void upd_draw(uint32_t ms)
     } else if (upd.st == UPD_FAIL) {
         g_caps(upd.msg, 8, 188, 3, C_PAPER);
     }
-    g_caps("HOME: BACK TO NUAGE", 8, 220, 2, C_PAPER);
+    g_caps("HOME: BACK TO " UPD_NAME, 8, 220, 2, C_PAPER);
 }
 
 static void upd_main(void)
@@ -323,11 +336,13 @@ static void upd_main(void)
     lcd_solid(0x0000);
     fm1_lcd_backlight(1);
     fm1_input_init();
-    g_color_on = 0;
-    g_plane(0);
-    g_noclip();
+    UPD_GFX_RESET();
     bootguard.pending = 0;                     /* (this boot is not a loop: HOME or a power-off ends it) */
-    upd_rx = nu_buf();
+    {
+        uint32_t n0;
+        upd_rx = upd_mem(0, &n0);
+        upd_nslots = upd_count_slots();
+    }
     upd_forget();
     if (flash_ok) gb_load();                   /* our BR/EDR address: the LE one is made from it, the same each time */
     if (bta.own_set) {
@@ -371,8 +386,6 @@ static void upd_main(void)
             lcd_flush();
             fm1_delay_ms(150);                 /* (the 'w' out) */
             upd_write();
-            upd.st = UPD_FAIL;
-            g_fmt(upd.msg, sizeof upd.msg, "FLASH BUSY");
         }
         lcd_pump();
         if (m - last >= 100u && lcd_idle()) {
@@ -386,9 +399,7 @@ static void upd_main(void)
 void plat_upd_enter(void)                      /* the Bluetooth page: reset into the update */
 {
     fm1_audio_stop();
-    g_color_on = 0;
-    g_plane(0);
-    g_noclip();
+    UPD_GFX_RESET();
     g_clear(C_INK);
     g_caps("UPDATE", 8, 100, 3, C_PAPER);
     g_caps("BLUETOOTH LE", 8, 132, 2, C_PAPER);
