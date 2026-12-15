@@ -1,0 +1,2 @@
+{ "name": "BASCULE", "short_name": "BASCULE", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#060607", "theme_color": "#060607",
+  "icons": [ { "src": "../break/icon192.png", "sizes": "192x192", "type": "image/png" }, { "src": "../break/icon512.png", "sizes": "512x512", "type": "image/png" } ] }

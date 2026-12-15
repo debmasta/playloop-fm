@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#060607">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow">
+<title>BASCULE</title>
+<style>
+/* BASCULE on the phone: Chrome on Android, the FM-1 on a USB-C cable (WebMIDI). Your firmwares kept in the phone
+   (IndexedDB), favourites on top (tap, tap again: installed), ours and the Hub's catalogue. The install is fm1-base's
+   own web installer (fm1ota.js, fm1pkg.js, fm1ports.js: MPL-2.0, unchanged). */
+:root { --y: #f5b82e; --g: #7fe0a0; --r: #ff5a4e; --bg: #060607; --pan: #121216; --line: #26262c; --tx: #dddbd4; --dim: #8a8983; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--tx); font: 15px/1.35 ui-monospace, "SF Mono", Menlo, monospace; }
+body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.top { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); border-left: 6px solid var(--y); }
+.top b { font-size: 22px; letter-spacing: 5px; color: var(--y); } .dev { flex: 1; color: var(--dim); font-size: 12px; } .dev.on { color: var(--g); }
+button { background: var(--pan); color: var(--tx); border: 1px solid #36363d; font: inherit; padding: 10px 12px; letter-spacing: 1px; border-radius: 0; }
+button:disabled { opacity: .35; }
+.favs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); }
+.fv { padding: 16px 12px; text-align: left; border: 2px solid var(--y); color: var(--y); font-weight: 700; letter-spacing: 2px; min-height: 76px; }
+.fv small { display: block; color: var(--dim); font-weight: 400; letter-spacing: 0; margin-top: 4px; font-size: 11px; }
+.fv.arm { background: var(--y); color: #000; } .fv.arm small { color: #000; } .fv.cur { border-color: var(--g); color: var(--g); }
+.none { grid-column: 1 / -1; color: var(--dim); font-size: 13px; }
+.tabs { display: flex; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+.tabs button { flex: 1; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--dim); letter-spacing: 2px; padding: 14px 4px; }
+.tabs button.on { color: var(--y); border-bottom-color: var(--y); }
+.pane { padding: 10px 14px 24px; }
+.bar { display: flex; gap: 8px; margin-bottom: 10px; } .bar > * { flex: 1; }
+.row { display: grid; grid-template-columns: 40px 1fr auto; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid #19191d; }
+.row.hub { grid-template-columns: 1fr auto; }
+.nm { overflow: hidden; } .nm b { font-weight: 400; } .nm small { display: block; color: var(--dim); font-size: 11px; margin-top: 2px; }
+.what { color: var(--dim); font-size: 11px; margin-top: 3px; } .st { display: block; font-size: 11px; margin-top: 3px; color: var(--dim); } .st.good { color: var(--g); } .st.bad { color: var(--r); }
+.star { border: 0; background: none; font-size: 24px; color: #444; padding: 0; } .star.on { color: var(--y); }
+.acts { display: flex; flex-direction: column; gap: 6px; } .upd { display: block; margin-top: 6px; font-size: 11px; padding: 6px 8px; border-color: var(--g); color: var(--g); }
+.go.arm { background: var(--y); color: #000; border-color: var(--y); }
+.sec { color: var(--y); letter-spacing: 3px; font-size: 12px; margin: 16px 0 4px; }
+#q { width: 100%; background: var(--pan); color: var(--tx); border: 1px solid #36363d; font: inherit; padding: 10px; margin-bottom: 8px; }
+.kinds { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; } .kd { font-size: 11px; padding: 6px 8px; white-space: nowrap; color: var(--dim); } .kd.on { background: var(--y); color: #000; }
+.note { color: var(--dim); font-size: 12px; line-height: 1.5; padding: 12px 14px 30px; border-top: 1px solid var(--line); }
+#ov { position: fixed; inset: 0; background: rgba(0, 0, 0, .9); display: none; align-items: center; justify-content: center; z-index: 9; }
+#ov .box { width: 92vw; border: 2px solid var(--y); background: #0b0b0d; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+#ov h2 { margin: 0; color: var(--y); letter-spacing: 3px; font-size: 16px; } .pb { height: 14px; background: #1b1b20; } .pb i { display: block; height: 100%; width: 0; background: var(--y); transition: width .2s; }
+#ov pre { margin: 0; max-height: 120px; overflow: auto; color: var(--dim); font-size: 10px; white-space: pre-wrap; } .big { color: var(--r); font-weight: 700; letter-spacing: 2px; }
+</style></head>
+<body>
+<div class="top"><b>BASCULE</b><span class="dev" id="dev">FM-1 : branche-le en USB</span><button id="ref">↻</button></div>
+<div class="favs" id="favs"></div>
+<div class="tabs"><button data-t="mine" class="on">MES FIRMWARES</button><button data-t="hub">HUB</button></div>
+<div class="pane" id="mine"><div class="bar"><button id="add">+ AJOUTER UN .FWSC</button></div><input type="file" id="file" accept=".fwsc,application/octet-stream" multiple hidden><div id="list"></div></div>
+<div class="pane" id="hub" hidden><input id="q" placeholder="chercher (nom, auteur, style…)"><div class="kinds" id="kinds"></div><div id="hubList"></div></div>
+<div class="note">Chrome sur Android, le FM-1 branché en USB-C (câble data). ★ = favori en haut. Un tap arme, re-tap installe (~1 min, ne débranche pas).
+  En changeant de firmware, les réglages du précédent peuvent sauter. L'installation par Bluetooth n'est pas possible : le FM-1 ne se met à jour qu'en USB.</div>
+<div id="ov"><div class="box"><h2 id="ovT"></h2><div id="ovP"></div><div class="pb"><i id="ovB"></i></div><div class="big" id="ovW">NE DÉBRANCHE PAS LE FM-1</div><pre id="ovL"></pre><button id="ovC" hidden>OK</button></div></div>
+<script type="module">
+import { Updater } from "./fm1ota.js";
+import { productOf, logicalImage, checkUfw, sha256hex } from "./fm1pkg.js";
+const $ = (id) => document.getElementById(id);
+const el = (t, cls, txt) => { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const nice = (f) => f.replace(/\.fwsc$/i, "");
+
+/* ---- the firmwares kept in the phone: IndexedDB, one record per file {name, bytes, date}; favourites in localStorage */
+const db = await new Promise((ok, ko) => { const r = indexedDB.open("bascule", 1); r.onupgradeneeded = () => r.result.createObjectStore("fw", { keyPath: "name" }); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+const tx = (mode, f) => new Promise((ok, ko) => { const t = db.transaction("fw", mode); const r = f(t.objectStore("fw")); t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); });
+const all = () => tx("readonly", (s) => s.getAll());
+const put = (name, bytes) => tx("readwrite", (s) => s.put({ name, bytes, date: Date.now() }));
+const del = (name) => tx("readwrite", (s) => s.delete(name));
+let files = [], favs = JSON.parse(localStorage.getItem("favs") || "[]"), cur = localStorage.getItem("cur") || "", busy = false;
+const saveFavs = () => localStorage.setItem("favs", JSON.stringify(favs));
+async function refresh() { files = (await all()).map((x) => ({ name: x.name, size: x.bytes.byteLength, date: x.date })).sort((a, b) => a.name.localeCompare(b.name)); draw(); if (cat.length || hubDrawn) drawHub(); }
+
+/* a button that installs: tap arms (3 s), tap again installs */
+function armed(b, name, label) {
+  let t = 0;
+  b.onclick = () => {
+    if (busy) return;
+    if (!b.classList.contains("arm")) { document.querySelectorAll(".arm").forEach((x) => x.dispatchEvent(new Event("disarm"))); b.classList.add("arm"); b.dataset.was = b.innerHTML; b.innerHTML = label; t = setTimeout(() => b.dispatchEvent(new Event("disarm")), 3000); return; }
+    clearTimeout(t); b.dispatchEvent(new Event("disarm")); install(name);
+  };
+  b.addEventListener("disarm", () => { if (b.classList.contains("arm")) { b.classList.remove("arm"); b.innerHTML = b.dataset.was; } });
+}
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function draw() {
+  const fv = $("favs"); fv.innerHTML = ""; const fl = favs.filter((f) => files.some((x) => x.name === f));
+  if (!fl.length) fv.append(el("div", "none", "Pas encore de favori : mets une ★ à tes firmwares préférés."));
+  for (const f of fl) { const b = el("button", "fv" + (f === cur ? " cur" : "")); b.innerHTML = `${esc(nice(f).split(" ")[0])}<small>${esc(nice(f))}${f === cur ? " · sur le FM-1" : ""}</small>`; armed(b, f, `RE-TAP<small>installer ${esc(nice(f))}</small>`); fv.append(b); }
+  const ls = $("list"); ls.innerHTML = "";
+  if (!files.length) ls.append(el("div", "what", "Aucun firmware dans le téléphone. + AJOUTER un .fwsc, ou HUB pour en télécharger."));
+  for (const x of files) {
+    const r = el("div", "row"), on = favs.includes(x.name);
+    const s = el("button", "star" + (on ? " on" : ""), on ? "★" : "☆"); s.onclick = () => { favs = favs.filter((f) => f !== x.name); if (!on) favs.push(x.name); saveFavs(); draw(); };
+    const n = el("div", "nm"); n.append(el("b", null, nice(x.name)), el("small", null, Math.round(x.size / 1e3) + " Ko" + (x.name === cur ? " · sur le FM-1" : "")));
+    const up = newer(x.name);                       /* (the Hub has a newer one: a button to take it, the star moved onto it) */
+    if (up) { const u = el("button", "upd", "NOUVELLE VERSION " + up.version); u.onclick = () => upgrade(x.name, up, u); n.append(u); }
+    const a = el("div", "acts"), g = el("button", "go", "INSTALLER"); armed(g, x.name, "RE-TAP");
+    const d = el("button", null, "🗑"); d.onclick = async () => { if (d.dataset.sure) { await del(x.name); favs = favs.filter((f) => f !== x.name); saveFavs(); refresh(); } else { d.dataset.sure = 1; d.textContent = "SÛR ?"; setTimeout(() => { delete d.dataset.sure; d.textContent = "🗑"; }, 3000); } };
+    a.append(g, d); r.append(s, n, a); ls.append(r);
+  }
+}
+$("add").onclick = () => $("file").click();
+$("file").onchange = async () => { for (const f of $("file").files) { const b = new Uint8Array(await f.arrayBuffer()); try { productOf(b); await put(f.name.replace(/\.[^.]*$/, "") + ".fwsc", b.buffer); } catch (e) { alert(f.name + " : pas un firmware FM-1"); } } $("file").value = ""; refresh(); };
+
+/* ---- the install: fm1-base's Updater, as its own installer page does it */
+let midi = null;
+async function access() { if (!navigator.requestMIDIAccess) throw new Error("pas de MIDI ici : ouvre la page dans Chrome"); return midi || (midi = await navigator.requestMIDIAccess({ sysex: true })); }
+const CODES = { notfound: "FM-1 pas trouvé : câble USB-C data branché ? FM-1 allumé ?", model: "ce firmware n'est pas pour ce FM-1 (rien n'a changé)", lost: "connexion perdue : relance la même installation, elle finira l'écriture",
+  stopped: "le FM-1 ne répond plus : relance la même installation", noloader: "le FM-1 n'est pas passé en mode mise à jour : réessaie", noreturn: "le FM-1 ne revient pas : rebranche-le et relance", mismatch: "le FM-1 tourne sur autre chose après l'installation", badpkg: "fichier abîmé ou pas un firmware FM-1" };
+async function install(name) {
+  busy = true; const ov = $("ov"); ov.style.display = "flex"; $("ovT").textContent = nice(name); $("ovP").textContent = "je cherche le FM-1…"; $("ovB").style.width = "0";
+  $("ovW").textContent = "NE DÉBRANCHE PAS LE FM-1"; $("ovW").style.color = ""; $("ovL").textContent = ""; $("ovC").hidden = true;
+  const log = (s) => { $("ovL").textContent += s + "\n"; $("ovL").scrollTop = 1e9; };
+  try {
+    const rec = await tx("readonly", (s) => s.get(name)); const raw = new Uint8Array(rec.bytes);
+    const product = productOf(raw), img = logicalImage(raw); try { checkUfw(img); } catch (e) { const x = new Error("badpkg"); x.code = "badpkg"; throw x; }
+    const sha = await sha256hex(raw); log("paquet : " + product);
+    const up = new Updater(await access(), log);
+    const step = (k, a, b, pct) => {
+      if (k === "start") $("ovP").textContent = "démarrage de la mise à jour…";
+      if (k === "loader") $("ovP").textContent = "passage en mode mise à jour…";
+      if (k === "verify") $("ovP").textContent = "le FM-1 vérifie le fichier…";
+      if (k === "write") { const p = pct != null ? pct : Math.min(99, (b || 0) / img.length * 100); $("ovB").style.width = p + "%"; $("ovP").textContent = "écriture " + Math.round(p) + " %"; }
+      if (k === "reboot") { $("ovB").style.width = "100%"; $("ovP").textContent = "redémarrage…"; }
+    };
+    const ota = await up.find((id) => /^ota-/i.test(id.model));
+    if (ota) { ota.link.close(); log("le FM-1 était resté en mode mise à jour : je finis"); if (!(await up.resume(img, step, product))) { const x = new Error("stopped"); x.code = "stopped"; throw x; } }
+    else await up.install(img, product, step, sha);
+    cur = name; localStorage.setItem("cur", cur); $("ovB").style.width = "100%"; $("ovP").textContent = "c'est fait"; $("ovW").textContent = "C'EST FAIT"; $("ovW").style.color = "var(--g)";
+    setTimeout(info, 1500);
+  } catch (e) { $("ovW").textContent = CODES[e && e.code] || ("erreur : " + (e && e.message || e)); $("ovW").style.color = "var(--r)"; log(String(e && e.stack || e)); }
+  busy = false; $("ovC").hidden = false; draw();
+}
+$("ovC").onclick = () => ($("ov").style.display = "none");
+async function info() {
+  if (busy) return;
+  try { const up = new Updater(await access(), () => {}); const dev = await up.findAny(() => true);
+    if (dev) { dev.link.close(); $("dev").textContent = "FM-1 : " + dev.id.text; $("dev").className = "dev on"; } else { $("dev").textContent = "FM-1 : pas trouvé (câble USB-C data ?)"; $("dev").className = "dev"; } }
+  catch (e) { $("dev").textContent = "FM-1 : " + (e.message || e); $("dev").className = "dev"; }
+}
+$("ref").onclick = info;
+
+/* ---- the Hub: ours (on this site: fw/, put there by deploy.sh), then The Firmware Hub's catalogue (CC BY 4.0) */
+const CAT = "https://thefirmwarehub.com/"; let cat = [], kindOn = "", hubDrawn = false, catErr = "";
+const OURS = [{ name: "BREAK KAP FM-1", version: "dev", author: "toi", what: "ton fork de CHOPPAH : MOUSTIQUE, PANTIN, ton break perso", url: "fw/break-kap-fm1.fwsc", site: "https://github.com/debmasta/break-kap-fm1" },
+  { name: "FRASIL BT", version: "dev", author: "toi", what: "ton fork de FRASIL avec la sortie audio Bluetooth : GLO › BLUETOOTH", url: "fw/frasil-bt.fwsc", site: "https://github.com/debmasta/frasil-bt" },
+  { name: "JEAN-MICHEL", version: "dev", author: "toi", what: "ton fork de Clipper, avec la MAJ par Bluetooth : MENU › SYS › PHONE UPDATE", url: "fw/jean-michel.fwsc", site: "https://github.com/debmasta/Jean-Michel" },
+  { name: "NUAGE FM-1", version: "dev", author: "toi", what: "granulaire, son capté par USB-C, MAJ par Bluetooth : GLO › GLO › PLAY", url: "fw/nuage.fwsc", site: "https://github.com/debmasta/playloop-fm" },
+  { name: "PLAYLOOP FM BT", version: "dev", author: "toi", what: "PlayLoop avec la sortie audio Bluetooth, MAJ par Bluetooth : SETUP › GLO › K2 gauche x2", url: "fw/playloop-bta.fwsc", site: "https://github.com/debmasta/playloop-fm" }];
+const kinds = (x) => (Array.isArray(x.kind) ? x.kind : x.kind ? [x.kind] : []);
+const fname = (x) => (x.name + (x.version ? " " + x.version : "")).replace(/[^\w .+-]+/g, "").trim() + ".fwsc";
+async function loadHub() {
+  hubDrawn = true; $("hubList").textContent = "je charge le catalogue…";
+  try { const r = await fetch(CAT + "catalog.json", { cache: "no-cache" }); const j = await r.json(); cat = (j.firmwares || []).filter((x) => x && x.name).sort((a, b) => (b.installs || 0) - (a.installs || 0)); catErr = ""; }
+  catch (e) { cat = []; catErr = "Le catalogue ne se laisse pas lire d'ici : ouvre thefirmwarehub.com, il installe aussi depuis Chrome."; }
+  const ks = {}; for (const x of cat) for (const k of kinds(x)) ks[k] = (ks[k] || 0) + 1;
+  const kb = $("kinds"); kb.innerHTML = "";
+  for (const k of ["", ...Object.keys(ks).sort((a, b) => ks[b] - ks[a])]) { const b = el("button", "kd" + (k === kindOn ? " on" : ""), k ? k.toUpperCase() + " " + ks[k] : "TOUS " + cat.length); b.onclick = () => { kindOn = k; kb.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); drawHub(); }; kb.append(b); }
+  drawHub();
+}
+async function fetchPkg(url, sha) {
+  const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error("HTTP " + r.status);
+  const b = new Uint8Array(await r.arrayBuffer()); productOf(b);
+  if (sha && (await sha256hex(b)) !== sha.toLowerCase()) throw new Error("fichier différent du catalogue : rejeté");
+  return b;
+}
+function hubRow(x, ours) {
+  const r = el("div", "row hub"), n = el("div", "nm"); n.append(el("b", null, x.name), el("small", null, [x.version, x.author, kinds(x).join(" "), x.installs ? x.installs + " installs" : ""].filter(Boolean).join(" · ")));
+  if (x.what) n.append(el("div", "what", x.what));
+  const st = el("span", "st"); if (files.some((f) => f.name === fname(x))) { st.textContent = "✓ dans MES FIRMWARES"; st.classList.add("good"); } n.append(st);
+  const url = ours ? x.url : x.pkg ? CAT + x.pkg : "", a = el("div", "acts"), g = el("button", null, "PRENDRE");
+  if (!url || x.externalInstall) g.disabled = true;
+  g.onclick = async () => { g.disabled = true; st.className = "st"; st.textContent = "téléchargement…";
+    try { const b = await fetchPkg(url, ours ? "" : x.sha256); await put(fname(x), b.buffer); st.textContent = "✓ dans MES FIRMWARES"; st.className = "st good"; refresh(); }
+    catch (e) { st.textContent = (e.message || e) + (ours ? "" : " : sinon PAGE"); st.className = "st bad"; g.disabled = false; } };
+  const p = el("button", null, "PAGE"); const pu = ours ? x.site : (x.site || (x.repo ? "https://github.com/" + x.repo : CAT)); p.onclick = () => window.open(pu, "_blank");
+  a.append(g, p); r.append(n, a); return r;
+}
+function drawHub() {
+  const L = $("hubList"); L.innerHTML = "";
+  L.append(el("div", "sec", "LES NÔTRES")); for (const x of OURS) L.append(hubRow(x, true));
+  for (const x of cat.filter((x) => /chop|clipper/i.test((x.id || "") + " " + x.name))) L.append(hubRow(x, false));
+  if (catErr) { const e = el("div", "st bad", catErr); L.append(e); const b = el("button", null, "OUVRIR THEFIRMWAREHUB.COM"); b.onclick = () => window.open(CAT, "_blank"); L.append(b); return; }
+  const q = $("q").value.trim().toLowerCase();
+  const sel = cat.filter((x) => (!kindOn || kinds(x).includes(kindOn)) && (!q || [x.name, x.author, x.what, kinds(x).join(" ")].join(" ").toLowerCase().includes(q)));
+  L.append(el("div", "sec", "THE FIRMWARE HUB · " + sel.length)); for (const x of sel) L.append(hubRow(x, false));
+  L.append(el("div", "what", "Catalogue : The Firmware Hub, thefirmwarehub.com (CC BY 4.0). Fichiers vérifiés (SHA-256)."));
+}
+$("q").oninput = () => drawHub();
+/* a newer version on the Hub of a firmware here: same name, another version (the catalogue's is the latest) */
+function newer(file) {
+  if (!cat.length) return null;
+  for (const x of cat) {
+    if (!x.pkg || !x.version || x.externalInstall) continue;
+    const base = x.name.replace(/[^\w .+-]+/g, "").trim();
+    if (file === fname(x) || !file.startsWith(base + " ")) continue;
+    const v = file.slice(base.length + 1, -5);
+    if (/^[\w.+-]+$/.test(v) && !files.some((f) => f.name === fname(x))) return x;
+  }
+  return null;
+}
+async function upgrade(old, x, btn) {
+  btn.disabled = true; btn.textContent = "téléchargement…";
+  try { const b = await fetchPkg(CAT + x.pkg, x.sha256); await put(fname(x), b.buffer);
+    if (favs.includes(old)) { favs = favs.map((f) => (f === old ? fname(x) : f)); saveFavs(); } refresh(); }
+  catch (e) { btn.textContent = (e.message || e) + " : réessaie"; btn.disabled = false; }
+}
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  $("mine").hidden = b.dataset.t !== "mine"; $("hub").hidden = b.dataset.t !== "hub"; if (b.dataset.t === "hub" && !hubDrawn) loadHub();
+}));
+refresh().then(() => loadHub()).then(() => draw());
+</script>
+</body></html>
