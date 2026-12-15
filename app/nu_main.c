@@ -32,6 +32,7 @@ static uint32_t prev_buttons, prev_keys, now, toast_until;
 static char toast_s[40];
 #define K_FREEZE 25                              /* the last black key, F#5: freeze, at once (held: while held, tap: latched) */
 static int freeze_latched, want_detect, bt_log, fx_held, fk_held, pf_sel = PF_REPEAT;
+static int pf_to;                                         /* 0.7: the effects go on stream pf_to (4: all of them) */
 static uint32_t fk_t0;
 static uint32_t pf_held, pf_latched, pf_consumed, pf_keys, pf_t0[PF_N];
 static int white_of(int i)                       /* key i (0 = F3): its white key's index, -1 a black one */
@@ -347,7 +348,13 @@ static void controls(const pl_input_t *in)
     if (page != P_CATCH) {
         if (in->enc[E_SELECT]) {
             if (page == P_LFO) lfo_sel = cyc(lfo_sel, in->enc[E_SELECT] > 0 ? 1 : -1, NU_LFOS);
-            else sel = (sel + in->enc[E_SELECT] % 4 + 8) & 3;
+            else if (page == P_PERF && !edit2) {          /* PERFORM: the stream the effects go on, 1..4, then all */
+                char t[28];
+                pf_to = cyc(pf_to, in->enc[E_SELECT] > 0 ? 1 : -1, 5);
+                if (pf_to < 4) sel = pf_to;
+                if (pf_to < 4) g_fmt(t, sizeof t, "effects on stream %d", pf_to + 1); else g_fmt(t, sizeof t, "effects on all streams");
+                toast(t);
+            } else { sel = (sel + in->enc[E_SELECT] % 4 + 8) & 3; pf_to = sel; }
         }
         if (in->enc[E_ALGO]) {
             if (page == P_CLOUD && edit2) NP.st[sel].drift = stepf(NP.st[sel].drift, in->enc[E_ALGO], 0.02f);
@@ -396,10 +403,12 @@ static void controls(const pl_input_t *in)
         if ((keys & b) && !(prev_keys & b)) {
             if (fx_held && page != P_CATCH && (w = white_of(i)) >= 0 && w < PF_N) {
                 uint32_t e = 1u << w;
+                uint8_t tg = (uint8_t)(pf_to < 4 ? 1u << pf_to : 15u);
                 pf_keys |= b;
                 pf_sel = w;
-                if (pf_latched & e) { pf_latched &= ~e; pf_consumed |= e; }
-                else { pf_held |= e; pf_t0[w] = now; }
+                if ((pf_latched & e) && nu_pf_tgt[w] != tg) { nu_pf_tgt[w] = tg; pf_consumed |= e; }   /* (latched elsewhere: moved here) */
+                else if (pf_latched & e) { pf_latched &= ~e; pf_consumed |= e; }
+                else { nu_pf_tgt[w] = tg; pf_held |= e; pf_t0[w] = now; }
             } else key_down(i, (NP.keymap ? nu_scale_degree(i - 7) : i - 7) + 12 * oct);
         }
         if (!(keys & b) && (prev_keys & b)) {
@@ -412,8 +421,7 @@ static void controls(const pl_input_t *in)
         }
     }
     nu_pfx = pf_held | pf_latched;
-    NP.freeze = (uint8_t)(freeze_latched || (nu_pfx & (1u << PF_FREEZE))
-                          || (fk_held && now - fk_t0 >= 250u));
+    NP.freeze = (uint8_t)(freeze_latched || (fk_held && now - fk_t0 >= 250u));   /* (F#5: all; the grid's FREEZE: its streams) */
     if (!NP.hold && !(keys & ~(1u << K_FREEZE))) {                             /* (MIDI notes stay until their note off) */
         for (i = held_n - 1; i >= 0; i--) if (held_id[i] < 100) held_del(i);
     }
@@ -599,7 +607,7 @@ static void draw_cloud(void)
         const nu_stream_t *p = &NP.st[s];
         int y = Y_LANE + 4 + s * 9, hx = wx + (int)(nu_stream_head(s) * (float)NU_WAVE_W);
         int sw = (int)(p->spray * (float)NU_WAVE_W);
-        if (s == sel) g_fill(0, y - 1, 3, 8, C_INK);
+        if (page == P_PERF ? pf_to == 4 || s == pf_to : s == sel) g_fill(0, y - 1, 3, 8, C_INK);
         g_rect(wx, y, NU_WAVE_W, 7, C_INK);
         if (!p->on || p->level <= 0.0f) { g_dither(wx + 1, y + 1, NU_WAVE_W - 2, 5); continue; }
         if (sw > 0) overlay(pl_clampi(hx - sw / 2, wx + 1, wx + NU_WAVE_W - 2), y + 1, pl_mini(sw, NU_WAVE_W - 2), 5);
@@ -891,7 +899,12 @@ static void draw_perform(void)
         int x = 2 + (e & 3) * 59, y = Y_LOW + 2 + (e >> 2) * 19;
         if ((on >> e) & 1u) {
             g_fill(x, y, 56, 17, C_INK);
-            g_text_c(N[e], x + 28, y + 4, C_PAPER);
+            g_text_c(N[e], x + 29, y + 4, C_PAPER);
+            if (e != PF_FREEZE || (nu_pfx & 1u)) {           /* its streams: four dots down the left, as the lanes above */
+                int q;
+                for (q = 0; q < NU_STREAMS; q++)
+                    if ((nu_pf_tgt[e] >> q) & 1u) g_fill(x + 2, y + 2 + q * 4, 3, 3, C_PAPER);
+            }
             if ((pf_latched >> e) & 1u || (e == PF_FREEZE && freeze_latched)) g_rect(x + 1, y + 1, 54, 15, C_PAPER);
         } else {
             g_rect(x, y, 56, 17, C_INK);

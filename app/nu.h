@@ -130,6 +130,7 @@ void nu_app_note(uint8_t status, uint8_t note, uint8_t vel);
 enum { PF_FREEZE, PF_REPEAT, PF_REVERSE, PF_TAPE, PF_OCTUP, PF_OCTDN, PF_SCATTER, PF_SWARM,
        PF_CRUSH, PF_GATE, PF_THROW, PF_SPACE, PF_N };
 extern volatile uint32_t nu_pfx;        /* 1 << PF_..: on */
+extern volatile uint8_t nu_pf_tgt[PF_N]; /* 0.7: the streams each effect works on (bit k: stream k; 0xF all), set as it comes on */
 const char *nu_pf_param(int e, int k, char *val, int cap);   /* the effect's k-th knob: its name (0: none), its value */
 void nu_pf_defaults(void);   /* main loop: a MIDI note in (USB, the jack) */              /* 0..100, its envelope now */
 void nu_wave_build(void);               /* main loop: the overview from the sound */

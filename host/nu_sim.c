@@ -166,5 +166,29 @@ int main(void)
         printf("latched pfx %x freeze %d\n", nu_pfx, NP.freeze);
         wav_part("t_fx_latched.wav", "repeat+throw latched");
     }
+    /* 0.7: an effect on the selected stream only: SELECT on PERFORM picks it (1..4, then all) */
+    {
+        static const int WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
+        int k;
+        in.buttons = 1u << B_EDIT; pl_app_frame(&in, ms += 17); in.buttons |= 1u << B_FX; pl_app_frame(&in, ms += 17); in.buttons = 0; pl_app_frame(&in, ms += 17);
+        printf("all off: pfx %x\n", nu_pfx);
+        for (k = 0; k < 4; k++) NP.st[k].on = 1, NP.st[k].level = 0.8f, NP.st[k].dens = 0.6f;
+        press(B_FX);                                            /* PERFORM */
+        in.enc[E_SELECT] = 1; pl_app_frame(&in, ms += 17); in.enc[E_SELECT] = 0;   /* stream 2 */
+        in.keys = 1u << WK[8]; run(100); in.keys = 0; run(50);  /* CRUSH, latched, on stream 2 */
+        NP.pfp[PF_CRUSH][0] = 1.0f; NP.pfp[PF_CRUSH][1] = 1.0f; NP.pfp[PF_CRUSH][3] = 1.0f;
+        printf("crush on stream 2: pfx %x tgt %x\n", nu_pfx, nu_pf_tgt[PF_CRUSH]);
+        run(1500); shot("perform_stream.ppm"); wav_part("t_fx_stream.wav", "crush on stream 2");
+        in.keys = 1u << WK[10]; run(100); in.keys = 0; run(50);  /* THROW on stream 2 */
+        in.keys = 1u << WK[11]; run(100); in.keys = 0; run(50);  /* SPACE on stream 2 */
+        in.keys = 1u << WK[9]; run(100); in.keys = 0; run(50);   /* GATE on stream 2 */
+        in.keys = 1u << WK[1]; run(100); in.keys = 0; run(50);   /* REPEAT on stream 2 */
+        run(1500); wav_part("t_fx_stream.wav", "four on stream 2");
+        for (k = 0; k < 3; k++) { in.enc[E_SELECT] = 1; pl_app_frame(&in, ms += 17); } in.enc[E_SELECT] = 0;   /* all */
+        in.keys = 1u << WK[8]; run(100); in.keys = 0; run(50);  /* CRUSH: moved to all */
+        printf("crush moved: pfx %x tgt %x\n", nu_pfx, nu_pf_tgt[PF_CRUSH]);
+        run(1500); shot("perform_all.ppm"); wav_part("t_fx_stream.wav", "crush on all");
+        printf("nan %d\n", nan_seen);
+    }
     return 0;
 }

@@ -9,12 +9,20 @@
 nu_params_t NP;
 nu_voices_t NV;
 volatile uint32_t nu_pfx;
+volatile uint8_t nu_pf_tgt[PF_N] = {15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15};
 static uint32_t pfx_prev;
 static float tape_semis, wob_ph, gate_g = 1.0f, crush_l, crush_r, rep_semis, hall_l, hall_r, hall_pl, hall_pr, hall_in, hall_hp;
 static float repeat_head[NU_STREAMS];
 static uint32_t crush_c, hall_c;
 #define PP(e, k) (NP.pfp[e][k])
 #define PFX(b) ((fx >> (b)) & 1u)
+#define TG(b, k) ((nu_pf_tgt[b] >> (k)) & 1u)                 /* effect b works on stream k */
+#define PFS(b, k) (PFX(b) && TG(b, k))
+#define PART(b) (PFX(b) && (nu_pf_tgt[b] & 15u) != 15u)          /* on, on some streams only */
+/* 0.7: the bus effects (CRUSH GATE THROW SPACE) on some streams only: those streams' grains apart, before the filter */
+static float ps_l[128] PL_POOL, ps_r[128] PL_POOL, thr_s[128] PL_POOL, hall_s[128] PL_POOL;
+static float sc_l[NU_STREAMS], sc_r[NU_STREAMS], sg_g[NU_STREAMS] = {1.0f, 1.0f, 1.0f, 1.0f};
+static uint32_t sc_c[NU_STREAMS];
 nu_sound_t SND;
 uint8_t nu_wave_lo[NU_WAVE_W], nu_wave_hi[NU_WAVE_W];
 volatile uint8_t nu_wave_dirty;
@@ -512,6 +520,31 @@ static inline float dly_read(const int16_t *b, float pos)
 }
 
 /* ---------------------------------------------------------------- the render */
+/* one grain's samples this block into l / r -> 0 when it ended */
+static inline void grain_run(grain_t *g, float *l, float *r, int n, uint32_t len, const float *e0, const float *e1)
+{
+    float p, ph, inc, phinc, gl, gr, flen, ea, ed;
+    int i;
+    ea = e0[g->v]; ed = (e1[g->v] - ea) / (float)n;
+    if (ea <= 0.0f && e1[g->v] <= 0.0f) { g->on = 0; return; }   /* its key let go, its sound gone */
+    p = g->p; ph = g->ph; inc = g->inc; phinc = g->phinc; gl = g->gl; gr = g->gr; flen = (float)len;
+    for (i = 0; i < n; i++) {
+        float x = ph * 256.0f, w, s;
+        int xi = (int)x;
+        w = (win_tab[xi] + (win_tab[xi + 1] - win_tab[xi]) * (x - (float)xi)) * ea;
+        ea += ed;
+        s = snd_read(p, len) * w;
+        l[i] += s * gl;
+        r[i] += s * gr;
+        p += inc;
+        if (p >= flen) p -= flen;
+        else if (p < 0.0f) p += flen;
+        ph += phinc;
+        if (ph >= 1.0f) { g->on = 0; break; }
+    }
+    g->p = p; g->ph = ph;
+}
+
 static float env_coef(float secs, int n) { return 1.0f - pl_expf(-(float)n / (secs * SR)); }
 
 void nu_engine_render(float *l, float *r, int n)
@@ -524,6 +557,12 @@ void nu_engine_render(float *l, float *r, int n)
     float e0[NU_VOICES], e1[NU_VOICES], nsound = 0.0f, norm;
     float fc, rs, dtime_s, dfb, dmix, dtone;
     eff_t E[NU_STREAMS];
+    uint32_t bm_c, bm_g, bm_t, bm_h, bm_any;    /* the bus effects on some streams only (bit k: stream k) */
+    if (n > 128) {                              /* (the streams' own buses hold 128 frames, the FM-1's half buffer) */
+        nu_engine_render(l, r, 128);
+        nu_engine_render(l + 128, r + 128, n - 128);
+        return;
+    }
     if (NP.shape != win_shape) win_build(NP.shape);
     for (i = 0; i < n; i++) { l[i] = 0.0f; r[i] = 0.0f; }
 
@@ -541,9 +580,9 @@ void nu_engine_render(float *l, float *r, int n)
         for (kk = 0; kk < NU_GRAINS; kk++) {
             grain_t *g = &G[kk];
             if (!g->on) continue;
-            if ((on >> PF_REVERSE) & 1u) g->inc = -pl_absf(g->inc) * bsp;
-            if ((on >> PF_OCTUP) & 1u) g->inc *= 2.0f;
-            if ((on >> PF_OCTDN) & 1u) g->inc *= 0.5f;
+            if (((on >> PF_REVERSE) & 1u) && TG(PF_REVERSE, g->s)) g->inc = -pl_absf(g->inc) * bsp;
+            if (((on >> PF_OCTUP) & 1u) && TG(PF_OCTUP, g->s)) g->inc *= 2.0f;
+            if (((on >> PF_OCTDN) & 1u) && TG(PF_OCTDN, g->s)) g->inc *= 0.5f;
         }
         {   /* TAPE: down to its depth in its time; let go: back up in the spin-up's (0: at once) */
             float was = tape_semis, k2, target = PFX(PF_TAPE) ? -(6.0f + 42.0f * PP(PF_TAPE, 1)) : 0.0f;
@@ -551,7 +590,7 @@ void nu_engine_render(float *l, float *r, int n)
             tape_semis += (target - tape_semis) * pl_minf(1.0f, (float)n / (SR * t * 0.35f));
             if (!PFX(PF_TAPE) && pl_absf(tape_semis) < 0.02f) tape_semis = 0.0f;
             k2 = pl_exp2f((tape_semis - was) / 12.0f);
-            if (k2 != 1.0f) for (kk = 0; kk < NU_GRAINS; kk++) if (G[kk].on) G[kk].inc *= k2;
+            if (k2 != 1.0f) for (kk = 0; kk < NU_GRAINS; kk++) if (G[kk].on && TG(PF_TAPE, G[kk].s)) G[kk].inc *= k2;
         }
         if ((on >> PF_REPEAT) & 1u) {
             for (kk = 0; kk < NU_STREAMS; kk++) repeat_head[kk] = pl_wrap01(SR_[kk].head + SR_[kk].drift_x);
@@ -559,6 +598,13 @@ void nu_engine_render(float *l, float *r, int n)
         }
         wob_ph = pl_wrap01(wob_ph + 5.5f * (float)n / SR);
         pfx_prev = fx;
+        bm_c = PART(PF_CRUSH) ? nu_pf_tgt[PF_CRUSH] & 15u : 0u;
+        bm_g = PART(PF_GATE) ? nu_pf_tgt[PF_GATE] & 15u : 0u;
+        bm_t = PART(PF_THROW) ? nu_pf_tgt[PF_THROW] & 15u : 0u;
+        bm_h = PART(PF_SPACE) ? nu_pf_tgt[PF_SPACE] & 15u : 0u;
+        bm_any = bm_c | bm_g | bm_t | bm_h;
+        if (bm_t) for (i = 0; i < n; i++) thr_s[i] = 0.0f;
+        if (bm_h) for (i = 0; i < n; i++) hall_s[i] = 0.0f;
     }
     pl_memset(mod, 0, sizeof mod);
     for (k = 0; k < NU_LFOS; k++) {
@@ -591,7 +637,9 @@ void nu_engine_render(float *l, float *r, int n)
             const nu_stream_t *p = &NP.st[k];
             stream_rt_t *q = &SR_[k];
             eff_t *e = &E[k];
-            float sc = NP.freeze ? 0.0f : p->scan * p->scan * p->scan * 0.25f;   /* sounds a second */
+            uint32_t fx = nu_pfx;
+            int frz = NP.freeze || PFS(PF_FREEZE, k);
+            float sc = frz ? 0.0f : p->scan * p->scan * p->scan * 0.25f;   /* sounds a second */
             e->spray = pl_clampf(p->spray + mod[LD_SPRAY][k] * 0.5f, 0.0f, 1.0f);
             e->size = pl_clampf(p->size + mod[LD_SIZE][k] * 0.5f, 0.0f, 1.0f);
             e->dens = pl_clampf(p->dens + mod[LD_DENS][k] * 0.5f, 0.0f, 1.0f);
@@ -602,27 +650,26 @@ void nu_engine_render(float *l, float *r, int n)
             e->pos_off = mod[LD_POS][k] * 0.5f;
             e->sync_div = NP.sync[k] ? SYNC_BEATS[sync_idx(e->dens)] * spb : 0.0f;
             {
-                uint32_t fx = nu_pfx;
-                e->pitch_post = tape_semis + (PFX(PF_OCTUP) ? 12.0f : 0.0f) - (PFX(PF_OCTDN) ? 12.0f : 0.0f)
-                              + (PFX(PF_TAPE) ? pl_fsin01(wob_ph) * PP(PF_TAPE, 2) * 0.8f : 0.0f)
-                              + (PFX(PF_REPEAT) ? rep_semis : 0.0f)
-                              + (PFX(PF_REVERSE) ? 12.0f * (PP(PF_REVERSE, 0) - 0.5f) * 2.0f : 0.0f);
-                e->pspread = PFX(PF_SCATTER) ? 24.0f * PP(PF_SCATTER, 0) : 0.0f;
-                e->detune = PFX(PF_SWARM) ? PP(PF_SWARM, 2) * 0.6f : 0.0f;
-                e->dur_s = PFX(PF_REPEAT) ? REP_BEATS[rep_idx(PP(PF_REPEAT, 0))] * spb / SR * (0.2f + 0.8f * PP(PF_REPEAT, 1)) : 0.0f;
-                if (PFX(PF_SCATTER)) {
+                e->pitch_post = (TG(PF_TAPE, k) ? tape_semis : 0.0f) + (PFS(PF_OCTUP, k) ? 12.0f : 0.0f) - (PFS(PF_OCTDN, k) ? 12.0f : 0.0f)
+                              + (PFS(PF_TAPE, k) ? pl_fsin01(wob_ph) * PP(PF_TAPE, 2) * 0.8f : 0.0f)
+                              + (PFS(PF_REPEAT, k) ? rep_semis : 0.0f)
+                              + (PFS(PF_REVERSE, k) ? 12.0f * (PP(PF_REVERSE, 0) - 0.5f) * 2.0f : 0.0f);
+                e->pspread = PFS(PF_SCATTER, k) ? 24.0f * PP(PF_SCATTER, 0) : 0.0f;
+                e->detune = PFS(PF_SWARM, k) ? PP(PF_SWARM, 2) * 0.6f : 0.0f;
+                e->dur_s = PFS(PF_REPEAT, k) ? REP_BEATS[rep_idx(PP(PF_REPEAT, 0))] * spb / SR * (0.2f + 0.8f * PP(PF_REPEAT, 1)) : 0.0f;
+                if (PFS(PF_SCATTER, k)) {
                     e->spray = pl_maxf(e->spray, PP(PF_SCATTER, 1));
                     e->rev = pl_maxf(e->rev, PP(PF_SCATTER, 2));
                     e->dens = pl_minf(1.0f, e->dens + 0.4f * PP(PF_SCATTER, 3));
                 }
-                if (PFX(PF_SWARM)) {
+                if (PFS(PF_SWARM, k)) {
                     e->dens = pl_minf(1.0f, e->dens + 0.1f + 0.5f * PP(PF_SWARM, 0));
                     e->size *= 1.0f - 0.85f * PP(PF_SWARM, 1);
                     e->pan = pl_maxf(e->pan, PP(PF_SWARM, 3));
                 }
-                if (PFX(PF_REVERSE)) e->rev = 1.0f;
+                if (PFS(PF_REVERSE, k)) e->rev = 1.0f;
             }
-            if (!NP.freeze && p->drift > 0.0f) {         /* the wander: a new aim now and then, followed slowly */
+            if (!frz && p->drift > 0.0f) {         /* the wander: a new aim now and then, followed slowly */
                 q->drift_t -= (float)n;
                 if (q->drift_t <= 0.0f) {
                     q->drift_v = (pl_rng_unit(&rng) - 0.5f) * p->drift * 0.5f;
@@ -634,7 +681,7 @@ void nu_engine_render(float *l, float *r, int n)
             else if (sc != 0.0f) q->head = pl_wrap01(q->head + sc * (float)n / SR);
             {
                 float h = pl_wrap01(q->head + q->drift_x + e->pos_off);
-                int rep = (int)((nu_pfx >> PF_REPEAT) & 1u);
+                int rep = (int)PFS(PF_REPEAT, k);
                 if (!p->on || e->level <= 0.0f) continue;
                 if (rep) h = repeat_head[k];
                 for (v = 0; v < NU_VOICES; v++) {
@@ -644,7 +691,7 @@ void nu_engine_render(float *l, float *r, int n)
                         if ((int)pl_floorf(b1 / d) != (int)pl_floorf(b0 / d)) {
                             float hh = pl_wrap01(h + (pl_rng_unit(&rng) - 0.5f) * PP(PF_REPEAT, 3) * 0.1f);
                             grain_spawn(e, k, v, hh, len, norm);
-                            if (k == 0 && v == 0) {      /* (once a step: the ramp, wrapping at two octaves) */
+                            if (v == 0 && !(nu_pf_tgt[PF_REPEAT] & ((1u << k) - 1u))) {   /* (once a step, its first stream: the ramp, wrapping at two octaves) */
                                 rep_semis += pl_floorf((PP(PF_REPEAT, 2) - 0.5f) * 24.0f + 0.5f);
                                 if (rep_semis > 24.0f || rep_semis < -24.0f) rep_semis = 0.0f;
                             }
@@ -667,30 +714,37 @@ void nu_engine_render(float *l, float *r, int n)
                 }
             }
         }
-        /* the grains */
-        for (k = 0; k < NU_GRAINS; k++) {
-            grain_t *g = &G[k];
-            float p, ph, inc, phinc, gl, gr, flen, ea, ed;
-            if (!g->on) continue;
-            ea = e0[g->v]; ed = (e1[g->v] - ea) / (float)n;
-            if (ea <= 0.0f && e1[g->v] <= 0.0f) { g->on = 0; continue; }   /* its key let go, its sound gone */
-            p = g->p; ph = g->ph; inc = g->inc; phinc = g->phinc; gl = g->gl; gr = g->gr; flen = (float)len;
+        /* the grains: a stream a bus effect works on alone, apart (its crush, its gate, its sends), then the rest */
+        for (k = 0; k < NU_STREAMS; k++) {
+            int j;
+            if (!((bm_any >> k) & 1u)) { sg_g[k] = 1.0f; continue; }
+            for (i = 0; i < n; i++) { ps_l[i] = 0.0f; ps_r[i] = 0.0f; }
+            for (j = 0; j < NU_GRAINS; j++) if (G[j].on && G[j].s == k) grain_run(&G[j], ps_l, ps_r, n, len, e0, e1);
             for (i = 0; i < n; i++) {
-                float x = ph * 256.0f, w, s;
-                int xi = (int)x;
-                w = (win_tab[xi] + (win_tab[xi + 1] - win_tab[xi]) * (x - (float)xi)) * ea;
-                ea += ed;
-                s = snd_read(p, len) * w;
-                l[i] += s * gl;
-                r[i] += s * gr;
-                p += inc;
-                if (p >= flen) p -= flen;
-                else if (p < 0.0f) p += flen;
-                ph += phinc;
-                if (ph >= 1.0f) { g->on = 0; break; }
+                float dl = ps_l[i], dr = ps_r[i];
+                if ((bm_c >> k) & 1u) {
+                    uint32_t hold = 1u + (uint32_t)(39.0f * PP(PF_CRUSH, 1) * PP(PF_CRUSH, 1));
+                    float q = pl_exp2f(15.0f - 14.0f * PP(PF_CRUSH, 0)), dv = 1.0f + 7.0f * PP(PF_CRUSH, 2), mx = PP(PF_CRUSH, 3);
+                    if (++sc_c[k] >= hold) {
+                        sc_c[k] = 0;
+                        sc_l[k] = pl_floorf(pl_ftanh(dl * dv) * q + 0.5f) / q;
+                        sc_r[k] = pl_floorf(pl_ftanh(dr * dv) * q + 0.5f) / q;
+                    }
+                    dl += (sc_l[k] - dl) * mx; dr += (sc_r[k] - dr) * mx;
+                }
+                if ((bm_g >> k) & 1u) {
+                    float bt = b0 + (b1 - b0) * (float)i / (float)n, t = bt / REP_BEATS[rep_idx(PP(PF_GATE, 0))];
+                    float open = t - pl_floorf(t) < 0.1f + 0.8f * PP(PF_GATE, 1) ? 1.0f : 1.0f - PP(PF_GATE, 2);
+                    sg_g[k] += (open - sg_g[k]) * (0.5f - 0.495f * PP(PF_GATE, 3));
+                    dl *= sg_g[k]; dr *= sg_g[k];
+                } else sg_g[k] = 1.0f;
+                l[i] += dl; r[i] += dr;
+                if ((bm_t >> k) & 1u) thr_s[i] += (dl + dr) * 0.5f;
+                if ((bm_h >> k) & 1u) hall_s[i] += (dl + dr) * 0.5f;
             }
-            g->p = p; g->ph = ph;
         }
+        for (k = 0; k < NU_GRAINS; k++)
+            if (G[k].on && !((bm_any >> G[k].s) & 1u)) grain_run(&G[k], l, r, n, len, e0, e1);
     }
 
     /* the filter: one knob, low-pass to the left, high-pass to the right */
@@ -738,8 +792,9 @@ void nu_engine_render(float *l, float *r, int n)
         }
     }
     for (i = 0; i < n; i++) {
-        float ol, or_, dl, dr;
+        float ol, or_, dl, dr, sl, sr;
         dl = l[i] * mg; dr = r[i] * mg;
+        sl = bm_t ? thr_s[i] * mg : dl; sr = bm_t ? thr_s[i] * mg : dr;   /* (THROW on some streams: only theirs to the delay) */
         if (dmix > 0.001f || dly_yl != 0.0f) {
             float outl, outr;
             if (dly_odd) {                               /* a half-rate step: read, write */
@@ -750,20 +805,20 @@ void nu_engine_render(float *l, float *r, int n)
                 dly_pl = dly_yl; dly_pr = dly_yr;
                 dly_yl = dly_read(dly_l, pos); dly_yr = dly_read(dly_r, pos);
                 dly_tl += (dly_yl - dly_tl) * dtone; dly_tr += (dly_yr - dly_tr) * dtone;
-                dly_l[dly_w] = f16(pl_ftanh(((dly_inl + dl + dly_inr + dr) * 0.25f) * dmix + dly_tr * dfb));
+                dly_l[dly_w] = f16(pl_ftanh(((dly_inl + sl + dly_inr + sr) * 0.25f) * dmix + dly_tr * dfb));
                 dly_r[dly_w] = f16(pl_ftanh(dly_tl * dfb));
                 dly_w = (dly_w + 1u) & (DL_N - 1);
                 outl = dly_tl; outr = dly_tr;
                 if (pl_absf(dly_tl) + pl_absf(dly_tr) < 1e-5f && dmix <= 0.001f) dly_yl = dly_tl = dly_tr = 0.0f;
             } else {
-                dly_inl = dl; dly_inr = dr;
+                dly_inl = sl; dly_inr = sr;
                 outl = dly_tl; outr = dly_tr;
             }
             dly_odd ^= 1;
             dl += outl; dr += outr;
         }
-        if (nu_pfx & (1u << PF_CRUSH | 1u << PF_GATE)) {
-            uint32_t fx = nu_pfx;
+        if (nu_pfx & ~((bm_c ? 1u << PF_CRUSH : 0u) | (bm_g ? 1u << PF_GATE : 0u)) & (1u << PF_CRUSH | 1u << PF_GATE)) {
+            uint32_t fx = nu_pfx & ~((bm_c ? 1u << PF_CRUSH : 0u) | (bm_g ? 1u << PF_GATE : 0u));
             float bt = b0 + (b1 - b0) * (float)i / (float)n;
             if (PFX(PF_CRUSH)) {                         /* driven, fewer samples, fewer steps, mixed */
                 uint32_t hold = 1u + (uint32_t)(39.0f * PP(PF_CRUSH, 1) * PP(PF_CRUSH, 1));
@@ -785,7 +840,7 @@ void nu_engine_render(float *l, float *r, int n)
         if (i < mon_n) { dl += mon_l[i] * NP.monitor * 0.8f; dr += mon_r[i] * NP.monitor * 0.8f; }
         if ((nu_pfx >> PF_SPACE) & 1u) {                 /* SPACE: the room's lines at a quarter of the rate: a hall,
                                                      * four times as long, darker; its input low-cut */
-            float x = (dl + dr) * 0.5f, hc = 1.0f - pl_expf(-6.2832f * 40.0f * pl_powf(20.0f, PP(PF_SPACE, 3)) / SR), t;
+            float x = bm_h ? hall_s[i] * mg : (dl + dr) * 0.5f, hc = 1.0f - pl_expf(-6.2832f * 40.0f * pl_powf(20.0f, PP(PF_SPACE, 3)) / SR), t;
             hall_hp += (x - hall_hp) * hc;
             hall_in += x - hall_hp;
             if (++hall_c >= 4u) {
