@@ -285,7 +285,7 @@ static void upd_draw(uint32_t ms)
     char b[44];
     g_clear(C_INK);
     g_caps("NUAGE UPDATE", 8, 8, 3, C_PAPER);
-    g_caps("BLUETOOTH LE", 8, 40, 2, C_PAPER);
+    g_caps("BLUETOOTH LE  V" PL_VERSION, 8, 40, 2, C_PAPER);
     {
         const uint8_t *v;
         uint32_t k, l = ble_gap_name(&v);
