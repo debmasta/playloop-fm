@@ -276,7 +276,7 @@ def build_app():
             raise SystemExit(f"build: RAM-code sections in XIP: {sorted(set(bad))}")
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
-    *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
+    *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", *(["-j", ".upd_text"] if BTA else []), "-j", ".text", elf, OUT / "text.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
                                ("common/bin/objdump", "-t", elf),
@@ -363,7 +363,7 @@ def check(img, syms, dis, rt):
                 continue
             for a in re.findall(r"<[^>]*:\s*([0-9a-f]+)\s*>", ln):
                 v = int(a, 16)
-                if 0x02000000 <= v < 0x02100000 and not ul <= v < uh:
+                if 0x02000000 <= v < 0x02100000 and not ul <= v <= uh:   # (uh itself: its own end, a number)
                     bad.append(ln.strip())
                 elif re.search(r"\b(call|goto)\b", ln) and not (ul <= v < uh or 0x01C00000 <= v < 0x01C08000):
                     bad.append(ln.strip())
