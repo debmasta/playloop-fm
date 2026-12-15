@@ -85,7 +85,7 @@ static struct upd_info info;
 static uint8_t *rx;                            /* UPD_RING bytes: [len lo, len hi, bytes..] */
 static volatile uint32_t rx_w, rx_r;
 #define TXN 4u
-static uint8_t tx[TXN][64], tx_len[TXN];
+static uint8_t tx[TXN][64] __attribute__((section(".bt_bss"))), tx_len[TXN];   /* (behind the RAM code: RAM is full) */
 static volatile uint32_t tx_w, tx_r;
 static uint8_t slot_of[UPD_SECS];              /* a kept sector -> its slot + 1 */
 static uint8_t sec_of[UPD_SLOTS_MAX], ok_of[UPD_SLOTS_MAX];
@@ -354,7 +354,7 @@ void upd_ble_start(const struct upd_hw *h, const uint8_t addr[6], const void *tr
 void upd_ble_irqs(int on) { fm1_ble_irqs_hold(!on); }
 
 /* ---- the screen while it writes: only this unit's code, straight to the panel (a bar, a link mark) */
-static uint16_t px[64];
+static uint16_t px[64] __attribute__((section(".bt_bss")));
 static void fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t c)
 {
     uint8_t a[4];
