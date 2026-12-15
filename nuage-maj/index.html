@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111014">
-<title>NUAGE · MAJ</title>
+<title>FM-1 · MAJ</title>
 <style>
   :root { --bg:#111014; --ink:#ece6ea; --dim:#8d8590; --rose:#d9a7b9; --blue:#a9c3d8; --line:#2a262d; }
   * { box-sizing: border-box; }
@@ -16,6 +16,8 @@
   button.alt, label.file { background:var(--blue); }
   button:disabled { background:var(--line); color:var(--dim); }
   input[type=file] { display:none; }
+  select { display:block; width:100%; margin:10px 0; padding:14px; font:inherit; font-size:16px; color:var(--ink);
+           background:var(--line); border:0; border-radius:10px; }
   #fw, #st { margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:10px; }
   #bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:10px; }
   #bar > div { height:100%; width:0; background:var(--rose); transition:width .2s; }
@@ -24,13 +26,18 @@
 </style>
 </head>
 <body>
-<h1>NUAGE · MAJ</h1>
-<p class="sub">mise à jour du FM-1 par Bluetooth</p>
+<h1>FM-1 · MAJ</h1>
+<p class="sub">NUAGE ou PlayLoop, par Bluetooth</p>
 <ol>
-  <li>Sur le FM-1 : GLO deux fois (page Bluetooth), puis PLAY. Il redémarre sur l'écran « NUAGE UPDATE ».</li>
-  <li>Ici : « Connecter », choisis NUAGE dans la liste (pas besoin d'associer).</li>
+  <li>Sur le FM-1, NUAGE : GLO deux fois (page Bluetooth), puis PLAY. PlayLoop : SETUP, GLO encore (Bluetooth), K2 deux crans à gauche. Il redémarre sur l'écran « … UPDATE ».</li>
+  <li>Ici : choisis ce que tu veux installer, puis « Connecter », et le FM-1 dans la liste (pas besoin d'associer).</li>
   <li>Quand c'est envoyé : PLAY sur le FM-1 pour installer. Il redémarre tout seul.</li>
 </ol>
+<select id="pick">
+  <option value="nuage.fwsc">NUAGE</option>
+  <option value="playloop-bta.fwsc">PlayLoop FM BT</option>
+  <option value="playloop-bta-tel.fwsc">PlayLoop FM BT · tel (48 kHz)</option>
+</select>
 <div id="fw">firmware : on regarde…</div>
 <label class="file">Choisir un autre fichier .fwsc<input id="file" type="file" accept=".fwsc"></label>
 <button id="go" disabled>Connecter et envoyer</button>
@@ -85,9 +92,15 @@ function take(buf, label) {
     $("go").disabled = false;
   } catch (e) { $("fw").textContent = "firmware : " + e.message; region = null; $("go").disabled = true; }
 }
-fetch("nuage.fwsc", { cache: "no-store" }).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
-  .then(b => take(b, "le dernier NUAGE (en ligne)"))
-  .catch(() => { $("fw").textContent = "firmware : pas trouvé en ligne, choisis le fichier nuage.fwsc"; });
+function online() {
+  const f = $("pick").value, nm = $("pick").selectedOptions[0].textContent;
+  region = null; $("go").disabled = true; $("fw").textContent = "firmware : on charge " + nm + "…";
+  fetch(f, { cache: "no-store" }).then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+    .then(b => take(b, "le dernier " + nm + " (en ligne)"))
+    .catch(() => { $("fw").textContent = "firmware : " + nm + " pas trouvé en ligne, choisis le fichier"; });
+}
+$("pick").onchange = online;
+online();
 $("file").onchange = async (ev) => { const f = ev.target.files[0]; if (f) take(await f.arrayBuffer(), f.name); };
 
 /* ---- the link: one write per frame, the FM-1 answers in notifications */
@@ -117,8 +130,8 @@ $("go").onclick = async () => {
   if (!navigator.bluetooth) { st("ce navigateur n'a pas le Bluetooth web : Chrome sur Android (ou Bluefy sur iPhone)"); return; }
   $("go").disabled = true;
   try {
-    st("choisis NUAGE dans la liste…", 0);
-    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }], optionalServices: [SVC] });
+    st("choisis le FM-1 dans la liste (NUAGE… ou PLAYLOOP…)", 0);
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "NUAGE" }, { namePrefix: "PLAYLOOP" }], optionalServices: [SVC] });
     dev.addEventListener("gattserverdisconnected", () => log("déconnecté"));
     st("connexion…");
     const gatt = await dev.gatt.connect();
