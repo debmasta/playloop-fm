@@ -36,11 +36,13 @@
 #define fm1_crash upd_unused_crash             /* (fm1_irq.h's fault record and handler are the firmware's: unused here, */
 #define fm1_crash_ctx upd_unused_crash_ctx     /*  and dropped by the linker) */
 #define fm1_fault_c upd_unused_fault_c
+#define fm1_fatal_stubs upd_unused_stubs       /* (its entries' table: the firmware's, named here only by the unused) */
 #include "fm1_irq.h"
 #undef fm1_crash
 #undef fm1_crash_ctx
 #undef fm1_fault_c
-static void fm1_fault(const fm1_crash_t *c) { (void)c; for (;;) ; }   /* (that unused handler's report: never taken) */
+#undef fm1_fatal_stubs
+const char upd_unused_stubs[8];static void fm1_fault(const fm1_crash_t *c) { (void)c; for (;;) ; }   /* (that unused handler's report: never taken) */
 #include "fm1_time.h"
 #include "fm1_sys.h"
 #include "fm1_lcd_hw.h"
