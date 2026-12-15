@@ -261,6 +261,9 @@ def build_app():
         f = [("-O2" if x == "-Os" else x) for x in flags] if u in FAST_UNITS else flags
         units.append(("cc", *f, "-c", APP / u, "-o", OUT / (u[:-2] + ".o")))
         objs.append(OUT / (u[:-2] + ".o"))
+    if BTA:                         # the update's BLE: a unit of its own, first in the flash (app_bta.ld _upd_lo .. _upd_hi)
+        units.append(("cc", *flags, "-c", FW / "playloop" / "upd_ble.c", "-o", OUT / "upd_ble.o"))
+        objs.append(OUT / "upd_ble.o")
     tc_all(*units)
     elf = OUT / "playloop.elf"
     extra, ldflags = build_ble(flags) if BLE else ([], [])
@@ -351,6 +354,24 @@ def check(img, syms, dis, rt):
             errors.append(f".ram_dsp refers to code outside RAM: {far[:3]}")
         else:
             notes.append(f".ram_dsp: {rd1 - rd0} B of voice code in RAM, data references only")
+    ul, uh = symv_in(syms, "_upd_lo"), symv_in(syms, "_upd_hi")
+    if uh > ul:                     # the update's unit runs while the rest of the flash is written over: it reaches only
+        bad = []                    # itself and RAM (indirect calls: its own pointers, the RAM driver's)
+        for ln in dis.splitlines():
+            mm = LINE.match(ln)
+            if not mm or not ul <= int(mm.group(1), 16) < uh:
+                continue
+            for a in re.findall(r"<[^>]*:\s*([0-9a-f]+)\s*>", ln):
+                v = int(a, 16)
+                if 0x02000000 <= v < 0x02100000 and not ul <= v < uh:
+                    bad.append(ln.strip())
+                elif re.search(r"\b(call|goto)\b", ln) and not (ul <= v < uh or 0x01C00000 <= v < 0x01C08000):
+                    bad.append(ln.strip())
+        if bad:
+            errors.append(f"the update's unit reaches outside itself: {bad[:4]}")
+        else:
+            notes.append(f"update unit: {uh - ul} B, first in the flash (sectors 0..{(uh - 0x02000000 + 4095) >> 12} kept for last), "
+                         "reaches only itself and RAM")
     rt_calls = [ln.strip() for ln in rt.splitlines() if LINE.match(ln) and re.search(r"\bcall\b", ln)]
     if BLE or BTA:                  # the radio calibration (BLE), the update's write (BTA, fm1_upd.c): calls within RAM only,
                                     # nothing indirect, nothing in XIP

@@ -29,7 +29,8 @@ MEMORY
 }
 SECTIONS
 {
-    .text : { KEEP(*(.text.crt0)) *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
+    .text : { KEEP(*(.text.crt0)) . = ALIGN(4); _upd_lo = .; *upd_ble.o(.text .text.* .rodata .rodata.*) . = ALIGN(4); _upd_hi = .;
+              *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
     .ram_text : { _rt_start = .; KEEP(*(.ram_text*)) . = ALIGN(4);
                   _c1_start = .; KEEP(*(.c1_text*)) . = ALIGN(4); _c1_end = .;
                   _rd_start = .; KEEP(*(.ram_dsp*)) . = ALIGN(4); _rd_end = .; _rt_end = .; } > RAMTEXT AT > XIP

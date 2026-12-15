@@ -271,6 +271,7 @@ static void fm1_ble_bb_init(uint32_t base, uint32_t size)
 
 /* The interrupt entries (as fm1_isr.S), here so a build without BLE carries none of it. The C bodies are the
  * driver's (src/ble/ble_hw_wl82.c). */
+#if !defined(FM1_BLE_NO_ISR) || !FM1_BLE_NO_ISR    /* (a firmware whose BLE driver is in another unit: that unit's) */
 void ble_wl82_event_irq(void);
 void ble_wl82_rx_irq(void);
 __asm__(".section .text.isr_ble_event,\"ax\",@progbits\n"
@@ -295,6 +296,7 @@ __asm__(".section .text.isr_ble_rx,\"ax\",@progbits\n"
         "\tcsync\n"
         "\trti\n"
         "\t.previous\n");
+#endif
 extern void isr_ble_event(void);
 extern void isr_ble_rx(void);
 
