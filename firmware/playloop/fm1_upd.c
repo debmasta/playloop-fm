@@ -255,32 +255,24 @@ FM1_INLINE void upd_reboot_inl(void)           /* fm1_reboot: P33 "or" PR_PWR, 0
     fm1__p33_xfer_inl(0x10);
     FM1_P33_CON &= ~((1u << 0) | (1u << 8));
 }
-static RAMFN void upd_write_ram(const struct upd_job *job, uint32_t n)
+static RAMFN void upd_write_ram(const struct upd_job *job, uint32_t n, uint8_t *chk)
 {
-    fl_saved_t s;
     uint32_t j, took;
-    if (fl_enter(&s)) return;                  /* (continuous-read XIP: nothing done, back to the caller) */
+    fl_app_open = 1;                           /* (the RAM driver may write the app area now: playloop.c FL_RANGE_OK) */
     for (j = 0; j < n; j++) {
         uint32_t off = job[j].off, tries, p, i;
         const uint8_t *src = job[j].src;
-        if (off < 0x4000u || off >= 0x93000u || (off & 0xFFFu)) continue;
         for (tries = 0; tries < 3u; tries++) {
             int bad = 0;
             fm1_wdt_feed_inl();
-            fl_wren();
-            fl_cs(0); fl_tx(0x20); fl_addr(off); fl_cs(1);
-            (void)fl_wait_ready(500000u, &took);
-            for (p = 0; p < 4096u; p += 256u) {
-                fl_wren();
-                fl_cs(0); fl_tx(0x02); fl_addr(off + p);
-                for (i = 0; i < 256u; i++) fl_tx(src[p + i]);
-                fl_cs(1);
-                (void)fl_wait_ready(10000u, &took);
-            }
+            if (fl_erase4k_ram(off, &took)) bad = 1;
+            for (p = 0; p < 4096u && !bad; p += 256u)
+                if (fl_prog_ram(off + p, src + p, 256u, &took)) bad = 1;
             fm1_wdt_feed_inl();
-            fl_cs(0); fl_tx(0x0B); fl_addr(off); fl_tx(0xFF);
-            for (i = 0; i < 4096u; i++) if (fl_rx() != src[i]) bad = 1;
-            fl_cs(1);
+            for (p = 0; p < 4096u && !bad; p += 256u) {
+                (void)fl_read_ram(off + p, chk, 256u);
+                for (i = 0; i < 256u; i++) if (chk[i] != src[p + i]) bad = 1;
+            }
             if (!bad) break;
         }
     }
@@ -297,8 +289,7 @@ static void upd_write(void)
         if (sec && (s = upd.slot_of[sec]) != 0u) { job[k].off = UPD_LO + sec * 4096u; job[k].src = upd_slot(s - 1u); k++; }
     if ((s = upd.slot_of[0]) != 0u) { job[k].off = UPD_LO; job[k].src = upd_slot(s - 1u); k++; }
     __asm__ volatile("cli" ::: "memory");
-    FL_FAR(upd_write_ram)(job, k);
-    __asm__ volatile("csync\n\tsti" ::: "memory");   /* (only if the flash could not be taken: nothing written) */
+    FL_FAR(upd_write_ram)(job, k, upd_rx + UPD_RING);   /* (never comes back: the FM-1 resets) */
 }
 
 /* ---- the screen */
@@ -395,8 +386,6 @@ static void upd_main(void)
             lcd_flush();
             fm1_delay_ms(150);                 /* (the 'w' out) */
             upd_write();
-            upd.st = UPD_FAIL;
-            g_fmt(upd.msg, sizeof upd.msg, "FLASH BUSY");
         }
         lcd_pump();
         if (m - last >= 100u && lcd_idle()) {
