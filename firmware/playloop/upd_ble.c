@@ -35,7 +35,13 @@
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 #include <stdint.h>
 #include "fm1_cc.h"
+#define fm1_crash upd_unused_crash             /* (fm1_irq.h's fault record and handler are the firmware's: unused here, */
+#define fm1_crash_ctx upd_unused_crash_ctx     /*  and dropped by the linker) */
+#define fm1_fault_c upd_unused_fault_c
 #include "fm1_irq.h"
+#undef fm1_crash
+#undef fm1_crash_ctx
+#undef fm1_fault_c
 #include "fm1_time.h"
 #include "fm1_sys.h"
 #include "fm1_lcd_hw.h"
