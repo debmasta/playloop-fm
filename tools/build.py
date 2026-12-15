@@ -352,7 +352,8 @@ def check(img, syms, dis, rt):
         else:
             notes.append(f".ram_dsp: {rd1 - rd0} B of voice code in RAM, data references only")
     rt_calls = [ln.strip() for ln in rt.splitlines() if LINE.match(ln) and re.search(r"\bcall\b", ln)]
-    if BLE:                         # the radio calibration calls within RAM: nothing indirect, nothing in XIP
+    if BLE or BTA:                  # the radio calibration (BLE), the update's write (BTA, fm1_upd.c): calls within RAM only,
+                                    # nothing indirect, nothing in XIP
         bad = []
         for ln in rt.splitlines():
             if not LINE.match(ln):
@@ -362,7 +363,7 @@ def check(img, syms, dis, rt):
             for a in re.findall(r"<[^>]*:\s*([0-9a-f]+)\s*>", ln):
                 val = int(a, 16)
                 if 0x02000000 <= val < 0x02100000 or (
-                        re.search(r"\b(call|goto)\b", ln) and not 0x01C00000 <= val < 0x01C06000):
+                        re.search(r"\b(call|goto)\b", ln) and not 0x01C00000 <= val < 0x01C08000):
                     bad.append(ln.strip())
         if bad:
             errors.append(f".ram_text reaches outside RAM: {bad[:3]}")
