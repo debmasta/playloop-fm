@@ -265,9 +265,6 @@ def build_app():
         units.append(("cc", *flags, "-c", FW / "playloop" / "upd_ble.c", "-o", OUT / "upd_ble.o"))
         objs.append(OUT / "upd_ble.o")
     tc_all(*units)
-    if BTA:                         # (its struct copies call memcpy: its own, kept in the unit)
-        tc("common/bin/objcopy", "--redefine-sym", "memcpy=upd_memcpy", "--redefine-sym", "memset=upd_memset",
-           "--redefine-sym", "memmove=upd_memmove", OUT / "upd_ble.o")
     elf = OUT / "playloop.elf"
     extra, ldflags = build_ble(flags) if BLE else ([], [])
     tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", *ldflags, "-T", ld_script(), *objs, *extra, "-o", elf)

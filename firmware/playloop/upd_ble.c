@@ -55,8 +55,8 @@
 
 extern char _upd_hi[];
 
-/* the C library's three this unit's code calls (struct copies): its own, so it reaches only itself (tools/build.py
- * renames its calls to these) */
+/* the C library's three this unit's code calls (struct copies): its own, so it reaches only itself (the names bound
+ * to these inside this object) */
 void *upd_memcpy(void *d, const void *s, uint32_t n);
 void *upd_memset(void *d, int c, uint32_t n);
 void *upd_memmove(void *d, const void *s, uint32_t n);
@@ -400,3 +400,4 @@ void upd_stream(void)
         }
     }
 }
+__asm__(".set memcpy, upd_memcpy\n\t.set memset, upd_memset\n\t.set memmove, upd_memmove");
