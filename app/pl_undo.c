@@ -29,6 +29,12 @@ typedef struct {
 
 static uent_t past[UN] PL_POOL, future[UN] PL_POOL, pend_e PL_POOL;
 static int npast, nfuture, has_pend;
+uint8_t *pl_undo_mem(int i, uint32_t *n)          /* (the update's boot: free RAM, pl_upd_mem) */
+{
+    if (i == 0) { *n = sizeof past; return (uint8_t *)past; }
+    if (i == 1) { *n = sizeof future; return (uint8_t *)future; }
+    return 0;
+}
 
 static int dsize(int kind)
 {

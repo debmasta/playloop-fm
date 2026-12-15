@@ -3,7 +3,10 @@
 The Bluetooth stack in this folder is Henri David's own Bluetooth stack from
 [Optimist](https://github.com/w0ts/optimist), as [fm1-base](https://github.com/styvesgoupil/fm1-base)
 carries it (commit 0246d85): `br/` (BR/EDR and the A2DP source: inquiry, page, Secure Simple Pairing, L2CAP,
-AVDTP, AVRCP, SDP, AFH) and the four files of `ble/` the radio's start-up needs. Its files are offered under
+AVDTP, AVRCP, SDP, AFH) and the four files of `ble/` the radio's start-up needs. The rest of `ble/` is
+Optimist's BLE stack and its baseband driver (w0ts/optimist d562db7, `firmware/src/ble/`), for the update over
+Bluetooth LE (`firmware/playloop/fm1_upd.c`); changed: `ble_att.c` and `ble.h` (BLE_RAW_PIPE, the MIDI I/O
+characteristic as a byte pipe), `ble_cfg.h` (the name). Its files are offered under
 `GPL-3.0-only OR MPL-2.0` (w0ts/optimist#55) and are taken here under GPL-3.0-only, as the rest of GR!MM.
 
 The radio's drivers in `firmware/hal/` (`fm1_ble.h`, `fm1_ble_rf.h`, `fm1_bredr.h`, `fm1_rf_cal.h`,

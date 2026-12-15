@@ -36,14 +36,15 @@
 #error "BT_AUDIO reads the RF trims from flash (FELUCCA_FLASH)"
 #endif
 
-#if !FELUCCA_BLE
-/* fm1_ble.h carries the BLE driver's two interrupt entries; this build never attaches them */
+#if !FELUCCA_BLE && !BLE_RAW_PIPE
+/* fm1_ble.h carries the BLE driver's two interrupt entries; this build never attaches them (the update's BLE does:
+ * fm1_upd.c) */
 void ble_wl82_event_irq(void) {}
 void ble_wl82_rx_irq(void) {}
 #endif
 
 #define BTI_IRQ_PRIO 2u                            /* at boot: the library's (BR §9.3), below the audio (3) */
-#define BTI_RUN_PRIO 5u                            /* during a run (prio=N): above the audio (3) and TIMER5 (4), so a
+#define BTI_RUN_PRIO 2u                            /* during a run (prio=N): above the audio (3) and TIMER5 (4), so a
                                                     * page answer is reprogrammed within the slot (BR §6.5) */
 #define BTI_CLK FM1_BR_CLK_MASK
 /* the radio's arbitration between BLE and BR/EDR (docs/BT-CLASSIC.md §9.1): each engine asks for the radio with a priority

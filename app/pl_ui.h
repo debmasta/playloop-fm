@@ -138,6 +138,8 @@ int plat_bta_rows(void);
 int plat_bta_row(int r, char *name);     /* name: 17 bytes -> 1 remembered, 2 found, 0 none */
 int plat_bta_connect(int r);             /* 0 connecting, -1 nothing there */
 void plat_bta_hangup(void);
+uint8_t *pl_upd_mem(int i, uint32_t *n);       /* the engine's big buffers (pl_engine.c): free RAM in the update's boot */
+void plat_upd_enter(void);                    /* reset into the update from a phone over Bluetooth LE (fm1_upd.c) */
 int plat_bta_forget(int r);              /* a remembered row: 0 forgotten */
 int plat_bta_state(void);                /* 0 off 1 scanning 2 found 3 none 4 paging 5 linked 6 setup 7 playing
                                           * 8 refused 9 no device 10 failed 11 ready */

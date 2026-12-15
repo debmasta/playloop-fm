@@ -141,6 +141,7 @@ int plat_bta_rows(void) { return 0; }
 int plat_bta_row(int r, char *name) { (void)r; name[0] = 0; return 0; }
 int plat_bta_connect(int r) { (void)r; return -1; }
 void plat_bta_hangup(void) {}
+void plat_upd_enter(void) {}
 int plat_bta_forget(int r) { (void)r; return -1; }
 int plat_bta_state(void) { return 0; }
 const char *plat_bta_status(void) { return ""; }

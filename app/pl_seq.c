@@ -9,6 +9,7 @@
 static void fxq_push(uint32_t t, uint32_t bits);
 
 song_t S PL_POOL;
+uint8_t *pl_song_mem(uint32_t *n) { *n = sizeof S; return (uint8_t *)&S; }   /* (the update's boot: free RAM) */
 chan_t CH[NTRK];
 static struct { int8_t mode, quiet; int start; } TH[NTRK] PL_POOL;
 static int8_t G_ap[NTRK] PL_POOL, G_quiet[NTRK] PL_POOL;   /* the punch-in's anchor, worked out for all tracks at once */   /* each track's roll/repeat/half: since when (1.5);

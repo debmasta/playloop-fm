@@ -2260,7 +2260,7 @@ void ui_draw(void)
 {
     fx_clocks_run();
     static const char *const SETUP_INFO[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Midi In, PO, Volca"};
-    static const char *const BT_INFO[4] = {"Headphones, speakers", "Turn: headphones in pairing", "* remembered", ""};
+    static const char *const BT_INFO[4] = {"Headphones, speakers", "Right: scan  Left x2: phone update", "* remembered", ""};
     static const char *const SETUP_INFO_N[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", "Pads play K S H P"};
     char t[24];
     g_noclip();

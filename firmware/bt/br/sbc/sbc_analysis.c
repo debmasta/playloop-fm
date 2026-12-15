@@ -478,185 +478,185 @@ static int16_t* s16X = (int16_t*)s32X; /* s16X must be 32 bits aligned cf  SHIFT
 #if (SBC_IS_64_MULT_IN_WINDOW_ACCU == TRUE)
 #define WINDOW_ACCU_8_0                                                                            \
   {                                                                                                \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_0_1 * (int64_t)(s16X[ChOffset + 16] - s16X[ChOffset + 64]); \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_0_1, (s16X[ChOffset + 16] - s16X[ChOffset + 64])); \
     s64Temp +=                                                                                     \
-            (int64_t)WIND_8_SUBBANDS_0_2 * (int64_t)(s16X[ChOffset + 32] - s16X[ChOffset + 48]);   \
+            sbc_m64(WIND_8_SUBBANDS_0_2, (s16X[ChOffset + 32] - s16X[ChOffset + 48]));   \
     s32DCTY[0] = (int32_t)(s64Temp >> 16);                                                         \
   }
 #define WINDOW_ACCU_8_1_15                                                        \
   {                                                                               \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_1_0 * (int64_t)s16X[ChOffset + 1];         \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_1_0 * (int64_t)s16X[ChOffset + 64 + 15];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_1_1 * (int64_t)s16X[ChOffset + 16 + 1];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_1_1 * (int64_t)s16X[ChOffset + 48 + 15]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_1_2 * (int64_t)s16X[ChOffset + 32 + 1];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_1_2 * (int64_t)s16X[ChOffset + 32 + 15]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_1_3 * (int64_t)s16X[ChOffset + 48 + 1];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_1_3 * (int64_t)s16X[ChOffset + 16 + 15]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_1_4 * (int64_t)s16X[ChOffset + 64 + 1];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_1_4 * (int64_t)s16X[ChOffset + 15];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_1_0, s16X[ChOffset + 1]);         \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_1_0, s16X[ChOffset + 64 + 15]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_1_1, s16X[ChOffset + 16 + 1]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_1_1, s16X[ChOffset + 48 + 15]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_1_2, s16X[ChOffset + 32 + 1]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_1_2, s16X[ChOffset + 32 + 15]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_1_3, s16X[ChOffset + 48 + 1]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_1_3, s16X[ChOffset + 16 + 15]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_1_4, s16X[ChOffset + 64 + 1]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_1_4, s16X[ChOffset + 15]);      \
     s32DCTY[1] = (int32_t)(s64Temp >> 16);                                        \
     s32DCTY[15] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_2_14                                                        \
   {                                                                               \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_2_0 * (int64_t)s16X[ChOffset + 2];         \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_2_0 * (int64_t)s16X[ChOffset + 64 + 14];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_2_1 * (int64_t)s16X[ChOffset + 16 + 2];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_2_1 * (int64_t)s16X[ChOffset + 48 + 14]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_2_2 * (int64_t)s16X[ChOffset + 32 + 2];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_2_2 * (int64_t)s16X[ChOffset + 32 + 14]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_2_3 * (int64_t)s16X[ChOffset + 48 + 2];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_2_3 * (int64_t)s16X[ChOffset + 16 + 14]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_2_4 * (int64_t)s16X[ChOffset + 64 + 2];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_2_4 * (int64_t)s16X[ChOffset + 14];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_2_0, s16X[ChOffset + 2]);         \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_2_0, s16X[ChOffset + 64 + 14]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_2_1, s16X[ChOffset + 16 + 2]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_2_1, s16X[ChOffset + 48 + 14]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_2_2, s16X[ChOffset + 32 + 2]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_2_2, s16X[ChOffset + 32 + 14]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_2_3, s16X[ChOffset + 48 + 2]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_2_3, s16X[ChOffset + 16 + 14]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_2_4, s16X[ChOffset + 64 + 2]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_2_4, s16X[ChOffset + 14]);      \
     s32DCTY[2] = (int32_t)(s64Temp >> 16);                                        \
     s32DCTY[14] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_3_13                                                        \
   {                                                                               \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_3_0 * (int64_t)s16X[ChOffset + 3];         \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_3_0 * (int64_t)s16X[ChOffset + 64 + 13];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_3_1 * (int64_t)s16X[ChOffset + 16 + 3];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_3_1 * (int64_t)s16X[ChOffset + 48 + 13]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_3_2 * (int64_t)s16X[ChOffset + 32 + 3];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_3_2 * (int64_t)s16X[ChOffset + 32 + 13]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_3_3 * (int64_t)s16X[ChOffset + 48 + 3];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_3_3 * (int64_t)s16X[ChOffset + 16 + 13]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_3_4 * (int64_t)s16X[ChOffset + 64 + 3];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_3_4 * (int64_t)s16X[ChOffset + 13];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_3_0, s16X[ChOffset + 3]);         \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_3_0, s16X[ChOffset + 64 + 13]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_3_1, s16X[ChOffset + 16 + 3]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_3_1, s16X[ChOffset + 48 + 13]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_3_2, s16X[ChOffset + 32 + 3]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_3_2, s16X[ChOffset + 32 + 13]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_3_3, s16X[ChOffset + 48 + 3]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_3_3, s16X[ChOffset + 16 + 13]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_3_4, s16X[ChOffset + 64 + 3]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_3_4, s16X[ChOffset + 13]);      \
     s32DCTY[3] = (int32_t)(s64Temp >> 16);                                        \
     s32DCTY[13] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_4_12                                                        \
   {                                                                               \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_4_0 * (int64_t)s16X[ChOffset + 4];         \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_4_0 * (int64_t)s16X[ChOffset + 64 + 12];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_4_1 * (int64_t)s16X[ChOffset + 16 + 4];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_4_1 * (int64_t)s16X[ChOffset + 48 + 12]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_4_2 * (int64_t)s16X[ChOffset + 32 + 4];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_4_2 * (int64_t)s16X[ChOffset + 32 + 12]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_4_3 * (int64_t)s16X[ChOffset + 48 + 4];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_4_3 * (int64_t)s16X[ChOffset + 16 + 12]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_4_4 * (int64_t)s16X[ChOffset + 64 + 4];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_4_4 * (int64_t)s16X[ChOffset + 12];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_4_0, s16X[ChOffset + 4]);         \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_4_0, s16X[ChOffset + 64 + 12]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_4_1, s16X[ChOffset + 16 + 4]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_4_1, s16X[ChOffset + 48 + 12]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_4_2, s16X[ChOffset + 32 + 4]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_4_2, s16X[ChOffset + 32 + 12]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_4_3, s16X[ChOffset + 48 + 4]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_4_3, s16X[ChOffset + 16 + 12]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_4_4, s16X[ChOffset + 64 + 4]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_4_4, s16X[ChOffset + 12]);      \
     s32DCTY[4] = (int32_t)(s64Temp >> 16);                                        \
     s32DCTY[12] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_5_11                                                        \
   {                                                                               \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_5_0 * (int64_t)s16X[ChOffset + 5];         \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_5_0 * (int64_t)s16X[ChOffset + 64 + 11];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_5_1 * (int64_t)s16X[ChOffset + 16 + 5];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_5_1 * (int64_t)s16X[ChOffset + 48 + 11]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_5_2 * (int64_t)s16X[ChOffset + 32 + 5];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_5_2 * (int64_t)s16X[ChOffset + 32 + 11]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_5_3 * (int64_t)s16X[ChOffset + 48 + 5];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_5_3 * (int64_t)s16X[ChOffset + 16 + 11]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_5_4 * (int64_t)s16X[ChOffset + 64 + 5];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_5_4 * (int64_t)s16X[ChOffset + 11];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_5_0, s16X[ChOffset + 5]);         \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_5_0, s16X[ChOffset + 64 + 11]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_5_1, s16X[ChOffset + 16 + 5]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_5_1, s16X[ChOffset + 48 + 11]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_5_2, s16X[ChOffset + 32 + 5]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_5_2, s16X[ChOffset + 32 + 11]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_5_3, s16X[ChOffset + 48 + 5]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_5_3, s16X[ChOffset + 16 + 11]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_5_4, s16X[ChOffset + 64 + 5]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_5_4, s16X[ChOffset + 11]);      \
     s32DCTY[5] = (int32_t)(s64Temp >> 16);                                        \
     s32DCTY[11] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_6_10                                                        \
   {                                                                               \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_6_0 * (int64_t)s16X[ChOffset + 6];         \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_6_0 * (int64_t)s16X[ChOffset + 64 + 10];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_6_1 * (int64_t)s16X[ChOffset + 16 + 6];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_6_1 * (int64_t)s16X[ChOffset + 48 + 10]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_6_2 * (int64_t)s16X[ChOffset + 32 + 6];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_6_2 * (int64_t)s16X[ChOffset + 32 + 10]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_6_3 * (int64_t)s16X[ChOffset + 48 + 6];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_6_3 * (int64_t)s16X[ChOffset + 16 + 10]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_6_4 * (int64_t)s16X[ChOffset + 64 + 6];   \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_6_4 * (int64_t)s16X[ChOffset + 10];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_6_0, s16X[ChOffset + 6]);         \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_6_0, s16X[ChOffset + 64 + 10]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_6_1, s16X[ChOffset + 16 + 6]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_6_1, s16X[ChOffset + 48 + 10]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_6_2, s16X[ChOffset + 32 + 6]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_6_2, s16X[ChOffset + 32 + 10]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_6_3, s16X[ChOffset + 48 + 6]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_6_3, s16X[ChOffset + 16 + 10]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_6_4, s16X[ChOffset + 64 + 6]);   \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_6_4, s16X[ChOffset + 10]);      \
     s32DCTY[6] = (int32_t)(s64Temp >> 16);                                        \
     s32DCTY[10] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_7_9                                                        \
   {                                                                              \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_7_0 * (int64_t)s16X[ChOffset + 7];        \
-    s64Temp2 = (int64_t)WIND_8_SUBBANDS_7_0 * (int64_t)s16X[ChOffset + 64 + 9];  \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_7_1 * (int64_t)s16X[ChOffset + 16 + 7];  \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_7_1 * (int64_t)s16X[ChOffset + 48 + 9]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_7_2 * (int64_t)s16X[ChOffset + 32 + 7];  \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_7_2 * (int64_t)s16X[ChOffset + 32 + 9]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_7_3 * (int64_t)s16X[ChOffset + 48 + 7];  \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_7_3 * (int64_t)s16X[ChOffset + 16 + 9]; \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_7_4 * (int64_t)s16X[ChOffset + 64 + 7];  \
-    s64Temp2 += (int64_t)WIND_8_SUBBANDS_7_4 * (int64_t)s16X[ChOffset + 9];      \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_7_0, s16X[ChOffset + 7]);        \
+    s64Temp2 = sbc_m64(WIND_8_SUBBANDS_7_0, s16X[ChOffset + 64 + 9]);  \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_7_1, s16X[ChOffset + 16 + 7]);  \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_7_1, s16X[ChOffset + 48 + 9]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_7_2, s16X[ChOffset + 32 + 7]);  \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_7_2, s16X[ChOffset + 32 + 9]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_7_3, s16X[ChOffset + 48 + 7]);  \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_7_3, s16X[ChOffset + 16 + 9]); \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_7_4, s16X[ChOffset + 64 + 7]);  \
+    s64Temp2 += sbc_m64(WIND_8_SUBBANDS_7_4, s16X[ChOffset + 9]);      \
     s32DCTY[7] = (int32_t)(s64Temp >> 16);                                       \
     s32DCTY[9] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_8_8                                                         \
   {                                                                             \
-    s64Temp = (int64_t)WIND_8_SUBBANDS_8_0 *                                    \
-              (int64_t)(s16X[ChOffset + 8] + s16X[ChOffset + 64 + 8]);          \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_8_1 *                                   \
-               (int64_t)(s16X[ChOffset + 16 + 8] + s16X[ChOffset + 48 + 8]);    \
-    s64Temp += (int64_t)WIND_8_SUBBANDS_8_2 * (int64_t)s16X[ChOffset + 32 + 8]; \
+    s64Temp = sbc_m64(WIND_8_SUBBANDS_8_0, \
+              (s16X[ChOffset + 8] + s16X[ChOffset + 64 + 8]));          \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_8_1, \
+              (s16X[ChOffset + 16 + 8] + s16X[ChOffset + 48 + 8]));    \
+    s64Temp += sbc_m64(WIND_8_SUBBANDS_8_2, s16X[ChOffset + 32 + 8]); \
     s32DCTY[8] = (int32_t)(s64Temp >> 16);                                      \
   }
 #define WINDOW_ACCU_4_0                                                                           \
   {                                                                                               \
-    s64Temp = (int64_t)WIND_4_SUBBANDS_0_1 * (int64_t)(s16X[ChOffset + 8] - s16X[ChOffset + 32]); \
+    s64Temp = sbc_m64(WIND_4_SUBBANDS_0_1, (s16X[ChOffset + 8] - s16X[ChOffset + 32])); \
     s64Temp +=                                                                                    \
-            (int64_t)WIND_4_SUBBANDS_0_2 * (int64_t)(s16X[ChOffset + 16] - s16X[ChOffset + 24]);  \
+            sbc_m64(WIND_4_SUBBANDS_0_2, (s16X[ChOffset + 16] - s16X[ChOffset + 24]));  \
     s32DCTY[0] = (int32_t)(s64Temp >> 16);                                                        \
   }
 #define WINDOW_ACCU_4_1_7                                                        \
   {                                                                              \
-    s64Temp = (int64_t)WIND_4_SUBBANDS_1_0 * (int64_t)s16X[ChOffset + 1];        \
-    s64Temp2 = (int64_t)WIND_4_SUBBANDS_1_0 * (int64_t)s16X[ChOffset + 32 + 7];  \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_1_1 * (int64_t)s16X[ChOffset + 8 + 1];   \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_1_1 * (int64_t)s16X[ChOffset + 24 + 7]; \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_1_2 * (int64_t)s16X[ChOffset + 16 + 1];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_1_2 * (int64_t)s16X[ChOffset + 16 + 7]; \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_1_3 * (int64_t)s16X[ChOffset + 24 + 1];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_1_3 * (int64_t)s16X[ChOffset + 8 + 7];  \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_1_4 * (int64_t)s16X[ChOffset + 32 + 1];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_1_4 * (int64_t)s16X[ChOffset + 7];      \
+    s64Temp = sbc_m64(WIND_4_SUBBANDS_1_0, s16X[ChOffset + 1]);        \
+    s64Temp2 = sbc_m64(WIND_4_SUBBANDS_1_0, s16X[ChOffset + 32 + 7]);  \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_1_1, s16X[ChOffset + 8 + 1]);   \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_1_1, s16X[ChOffset + 24 + 7]); \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_1_2, s16X[ChOffset + 16 + 1]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_1_2, s16X[ChOffset + 16 + 7]); \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_1_3, s16X[ChOffset + 24 + 1]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_1_3, s16X[ChOffset + 8 + 7]);  \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_1_4, s16X[ChOffset + 32 + 1]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_1_4, s16X[ChOffset + 7]);      \
     s32DCTY[1] = (int32_t)(s64Temp >> 16);                                       \
     s32DCTY[7] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_4_2_6                                                        \
   {                                                                              \
-    s64Temp = (int64_t)WIND_4_SUBBANDS_2_0 * (int64_t)s16X[ChOffset + 2];        \
-    s64Temp2 = (int64_t)WIND_4_SUBBANDS_2_0 * (int64_t)s16X[ChOffset + 32 + 6];  \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_2_1 * (int64_t)s16X[ChOffset + 8 + 2];   \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_2_1 * (int64_t)s16X[ChOffset + 24 + 6]; \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_2_2 * (int64_t)s16X[ChOffset + 16 + 2];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_2_2 * (int64_t)s16X[ChOffset + 16 + 6]; \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_2_3 * (int64_t)s16X[ChOffset + 24 + 2];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_2_3 * (int64_t)s16X[ChOffset + 8 + 6];  \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_2_4 * (int64_t)s16X[ChOffset + 32 + 2];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_2_4 * (int64_t)s16X[ChOffset + 6];      \
+    s64Temp = sbc_m64(WIND_4_SUBBANDS_2_0, s16X[ChOffset + 2]);        \
+    s64Temp2 = sbc_m64(WIND_4_SUBBANDS_2_0, s16X[ChOffset + 32 + 6]);  \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_2_1, s16X[ChOffset + 8 + 2]);   \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_2_1, s16X[ChOffset + 24 + 6]); \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_2_2, s16X[ChOffset + 16 + 2]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_2_2, s16X[ChOffset + 16 + 6]); \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_2_3, s16X[ChOffset + 24 + 2]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_2_3, s16X[ChOffset + 8 + 6]);  \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_2_4, s16X[ChOffset + 32 + 2]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_2_4, s16X[ChOffset + 6]);      \
     s32DCTY[2] = (int32_t)(s64Temp >> 16);                                       \
     s32DCTY[6] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 #define WINDOW_ACCU_4_3_5                                                        \
   {                                                                              \
-    s64Temp = (int64_t)WIND_4_SUBBANDS_3_0 * (int64_t)s16X[ChOffset + 3];        \
-    s64Temp2 = (int64_t)WIND_4_SUBBANDS_3_0 * (int64_t)s16X[ChOffset + 32 + 5];  \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_3_1 * (int64_t)s16X[ChOffset + 8 + 3];   \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_3_1 * (int64_t)s16X[ChOffset + 24 + 5]; \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_3_2 * (int64_t)s16X[ChOffset + 16 + 3];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_3_2 * (int64_t)s16X[ChOffset + 16 + 5]; \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_3_3 * (int64_t)s16X[ChOffset + 24 + 3];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_3_3 * (int64_t)s16X[ChOffset + 8 + 5];  \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_3_4 * (int64_t)s16X[ChOffset + 32 + 3];  \
-    s64Temp2 += (int64_t)WIND_4_SUBBANDS_3_4 * (int64_t)s16X[ChOffset + 5];      \
+    s64Temp = sbc_m64(WIND_4_SUBBANDS_3_0, s16X[ChOffset + 3]);        \
+    s64Temp2 = sbc_m64(WIND_4_SUBBANDS_3_0, s16X[ChOffset + 32 + 5]);  \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_3_1, s16X[ChOffset + 8 + 3]);   \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_3_1, s16X[ChOffset + 24 + 5]); \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_3_2, s16X[ChOffset + 16 + 3]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_3_2, s16X[ChOffset + 16 + 5]); \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_3_3, s16X[ChOffset + 24 + 3]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_3_3, s16X[ChOffset + 8 + 5]);  \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_3_4, s16X[ChOffset + 32 + 3]);  \
+    s64Temp2 += sbc_m64(WIND_4_SUBBANDS_3_4, s16X[ChOffset + 5]);      \
     s32DCTY[3] = (int32_t)(s64Temp >> 16);                                       \
     s32DCTY[5] = (int32_t)(s64Temp2 >> 16);                                      \
   }
 
 #define WINDOW_ACCU_4_4                                                         \
   {                                                                             \
-    s64Temp = (int64_t)WIND_4_SUBBANDS_4_0 *                                    \
-              (int64_t)(s16X[ChOffset + 4] + s16X[ChOffset + 4 + 32]);          \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_4_1 *                                   \
-               (int64_t)(s16X[ChOffset + 4 + 8] + s16X[ChOffset + 4 + 24]);     \
-    s64Temp += (int64_t)WIND_4_SUBBANDS_4_2 * (int64_t)s16X[ChOffset + 4 + 16]; \
+    s64Temp = sbc_m64(WIND_4_SUBBANDS_4_0, \
+              (s16X[ChOffset + 4] + s16X[ChOffset + 4 + 32]));          \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_4_1, \
+              (s16X[ChOffset + 4 + 8] + s16X[ChOffset + 4 + 24]));     \
+    s64Temp += sbc_m64(WIND_4_SUBBANDS_4_2, s16X[ChOffset + 4 + 16]); \
     s32DCTY[4] = (int32_t)(s64Temp >> 16);                                      \
   }
 #else /* SBC_IS_64_MULT_IN_WINDOW_ACCU == FALSE */
@@ -869,11 +869,11 @@ static int16_t* s16X = (int16_t*)s32X; /* s16X must be 32 bits aligned cf  SHIFT
 #if (SBC_IS_64_MULT_IN_WINDOW_ACCU == TRUE)
 #define WINDOW_ACCU_4(i)                                                                  \
   {                                                                                       \
-    s64Temp = ((int64_t)gas32CoeffFor4SBs[i] * (int64_t)s16X[ChOffset + i]);              \
-    s64Temp += ((int64_t)gas32CoeffFor4SBs[(i + 8)] * (int64_t)s16X[ChOffset + i + 8]);   \
-    s64Temp += ((int64_t)gas32CoeffFor4SBs[(i + 16)] * (int64_t)s16X[ChOffset + i + 16]); \
-    s64Temp += ((int64_t)gas32CoeffFor4SBs[(i + 24)] * (int64_t)s16X[ChOffset + i + 24]); \
-    s64Temp += ((int64_t)gas32CoeffFor4SBs[(i + 32)] * (int64_t)s16X[ChOffset + i + 32]); \
+    s64Temp = (sbc_m64(gas32CoeffFor4SBs[i], s16X[ChOffset + i]));              \
+    s64Temp += (sbc_m64(gas32CoeffFor4SBs[(i + 8)], s16X[ChOffset + i + 8]));   \
+    s64Temp += (sbc_m64(gas32CoeffFor4SBs[(i + 16)], s16X[ChOffset + i + 16])); \
+    s64Temp += (sbc_m64(gas32CoeffFor4SBs[(i + 24)], s16X[ChOffset + i + 24])); \
+    s64Temp += (sbc_m64(gas32CoeffFor4SBs[(i + 32)], s16X[ChOffset + i + 32])); \
     s32DCTY[i] = (int32_t)(s64Temp >> 16);                                                \
     /*printf("s32DCTY4: 0x%x \n", s32DCTY[i]);*/                                          \
   }
@@ -916,11 +916,11 @@ static int16_t* s16X = (int16_t*)s32X; /* s16X must be 32 bits aligned cf  SHIFT
 #if (SBC_IS_64_MULT_IN_WINDOW_ACCU == TRUE)
 #define WINDOW_ACCU_8(i)                                                                      \
   {                                                                                           \
-    s64Temp = ((((int64_t)gas32CoeffFor8SBs[i] * (int64_t)s16X[ChOffset + i])));              \
-    s64Temp += ((((int64_t)gas32CoeffFor8SBs[(i + 16)] * (int64_t)s16X[ChOffset + i + 16]))); \
-    s64Temp += ((((int64_t)gas32CoeffFor8SBs[(i + 32)] * (int64_t)s16X[ChOffset + i + 32]))); \
-    s64Temp += ((((int64_t)gas32CoeffFor8SBs[(i + 48)] * (int64_t)s16X[ChOffset + i + 48]))); \
-    s64Temp += ((((int64_t)gas32CoeffFor8SBs[(i + 64)] * (int64_t)s16X[ChOffset + i + 64]))); \
+    s64Temp = (((sbc_m64(gas32CoeffFor8SBs[i], s16X[ChOffset + i]))));              \
+    s64Temp += (((sbc_m64(gas32CoeffFor8SBs[(i + 16)], s16X[ChOffset + i + 16])))); \
+    s64Temp += (((sbc_m64(gas32CoeffFor8SBs[(i + 32)], s16X[ChOffset + i + 32])))); \
+    s64Temp += (((sbc_m64(gas32CoeffFor8SBs[(i + 48)], s16X[ChOffset + i + 48])))); \
+    s64Temp += (((sbc_m64(gas32CoeffFor8SBs[(i + 64)], s16X[ChOffset + i + 64])))); \
     /*printf("s32DCTY8: %d= 0x%x * %d\n", s32DCTY[i], gas32CoeffFor8SBs[i],                   \
      * s16X[ChOffset+i]);*/                                                                   \
     s32DCTY[i] = (int32_t)(s64Temp >> 16);                                                    \

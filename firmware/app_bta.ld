@@ -23,8 +23,8 @@ MEMORY
 {
     XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x8DFBC
     RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x8000
-    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 52K
-    POOL   (rw)  : ORIGIN = 0x01C15000, LENGTH = 0x62000   /* (--bta: 12 KB more, out of the main stack) */
+    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 57K       /* (the update's BLE stack: 5 KB from the pool) */
+    POOL   (rw)  : ORIGIN = 0x01C16400, LENGTH = 0x60C00   /* (--bta: 12 KB more, out of the main stack) */
     NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
 }
 SECTIONS

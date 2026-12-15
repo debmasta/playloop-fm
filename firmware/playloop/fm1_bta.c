@@ -63,6 +63,9 @@ static int con_word(const char **p, const char *w)
     return 1;
 }
 
+#define BLE_RAW_PIPE 1                          /* the update over BLE (fm1_upd.c), before any ble_cfg.h */
+#define BLE_LL_TX_RING 512u                     /* (the RAM is full; short replies only) */
+#define BLE_DEVICE_NAME "PLAYLOOP"
 #include "../bt/br/bt_audio.h"
 struct ble_rf_trims;
 static int gb_trims(struct ble_rf_trims *t);
@@ -394,3 +397,10 @@ const char *plat_bta_status(void)               /* a fresh word (a few seconds),
     return st < 12u ? N[st] : "?";
 }
 const char *plat_bta_rev(void) { return BTA_REV; }
+
+/* ---- the update from a phone over Bluetooth LE (fm1_upd.c): a boot of its own, the engine's big buffers free */
+uint8_t *pl_upd_mem(int i, uint32_t *n);
+#define UPD_NAME "PLAYLOOP"
+#define UPD_GFX_RESET() g_noclip()
+static uint8_t *upd_mem(int i, uint32_t *n) { return pl_upd_mem(i, n); }
+#include "fm1_upd.c"

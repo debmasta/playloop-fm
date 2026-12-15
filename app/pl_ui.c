@@ -290,7 +290,8 @@ void ui_touch_bend(int px)
     ui_mark_dirty();
 }
 
-/* SETUP's Bluetooth view (the --bta build): K1 on / off, K2 a scan (the headphones in pairing mode), K3 the device,
+/* SETUP's Bluetooth view (the --bta build): K1 on / off, K2 a scan (the headphones in pairing mode; left twice: the
+ * update from a phone over Bluetooth LE, a boot of its own), K3 the device,
  * K4 right: connect it, left: disconnect (not connected: forget a remembered one). A turn acts once */
 static void bt_knob(int k, int d)
 {
@@ -301,7 +302,14 @@ static void bt_knob(int k, int d)
     if (now_ms - act_t < 700u) return;
     act_t = now_ms;
     if (k == 0) { plat_bta_power(d > 0); toast(d > 0 ? "bluetooth on" : "bluetooth off"); return; }
-    if (k == 1) { if (d > 0) { plat_bta_scan(); toast("scanning: pairing mode on"); } return; }
+    if (k == 1) {
+        static uint32_t upd_ask;
+        if (d > 0) { plat_bta_scan(); toast("scanning: pairing mode on"); return; }
+        if (upd_ask && now_ms - upd_ask < 3000u) { upd_ask = 0; plat_upd_enter(); return; }   /* (resets) */
+        upd_ask = now_ms;
+        toast("K2 left again: phone update");
+        return;
+    }
     if (d > 0) {
         if (!plat_bta_row(U.bt_sel, nm)) { toast("no device: scan first"); return; }
         if (plat_bta_connect(U.bt_sel)) { toast("cannot connect"); return; }
