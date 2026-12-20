@@ -710,7 +710,8 @@ void plat_midi_msg(uint32_t msg);
 #define CLKLEN_S 0.010f                            /* 10 ms: survives the jack's coupling caps */
 
 /* ---- echo: one mono line, ping-pong taps at d (left) and 2d (right) */
-#define ECN 40000                                  /* 0.9 s at 44.1 kHz, 16 bit (80 KB) */
+#define ECN 39488                                  /* 0.895 s at 44.1 kHz, 16 bit (79 KB; PlayLoop FM BT: 1 KB less than PlayLoop FM's,
+                                                    * the pool for 2.5.5 beside Bluetooth) */
 static int16_t ec_buf[ECN] PL_POOL;
 static uint32_t ec_w, ec_quiet = ECN * 2u;
 static float ec_lp;
