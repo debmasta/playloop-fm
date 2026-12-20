@@ -20,7 +20,7 @@ int ui_stepin_pos(void);                 /* step input: the write position on th
 int ui_lfo_row(void);                    /* LFO: the row in that tab, 0..3 */
 int ui_lfo_pick(void);                   /* LFO: the one picked with K S H P (0: none, all tracks) */                   /* TRACKS: the track whose pad is held, -1 none */
 
-enum { OV_NONE, OV_TEMPO, OV_MORPH, OV_PRESET, OV_ASK };
+enum { OV_NONE, OV_TEMPO, OV_MORPH, OV_PRESET, OV_ASK, OV_PICK };
 
 typedef struct {
     int page;
@@ -88,6 +88,7 @@ const char *nav_info(int slot);           /* one line: what you do there */
 const char *page_button(int p, int *twice); /* the button that goes to p; *twice: 1 its second press, 2 a pair */
 const char *page_again(int p);            /* what pressing that button again does here, or "" */
 int ui_fx_held(void);
+float ui_algo_v(void);                  /* ALGORITHM on an effect: 0 off, up to 1 (2.6) */
 int ui_keys(void);                      /* the keyboard is on (SCL again on PITCH) */
 int ui_keys_oct(void);
 int ui_keys_last(void);                 /* the last key it played, -1 */                    /* the FX button is down */
@@ -118,6 +119,8 @@ void plat_set_palette(int idx, int invert);
 void plat_set_leds_level(int lv);        /* 0 off, 1 dim, 2 bright */
 void plat_audio_stats(uint32_t *late, uint32_t *after_flash);   /* audio halves late since start; of those after a flash write */
 void plat_set_screen_safe(int safe);    /* 1: the panel at 12 MHz (SAFE), 0: 60 MHz */
+int plat_out_gain(float g);              /* MASTER on the speaker and headphones alone (2.5.4: USB ONLY and STEMS
+                                         * record the full mix); 0: the platform can't, the engine applies it */
 void plat_set_usb_only(int mode);      /* 0 BOTH, 1 ONLY (speaker silent while USB records), 2 STEMS (6 channels),
                                          * 3 GRID (the port hosts a Launchpad; no computer meanwhile) */
 
@@ -167,7 +170,7 @@ void ui_grid_mute(int ch);
 void ui_grid_len(int ch, int len);       /* a track's length, 1..16 (its pad held + a step) */
 void ui_grid_fx(int k, int on);          /* a punch-in, held on any page */
 void ui_grid_morph(int on, float level); /* morph held at level; off: back to where it was */
-void ui_grid_amount(int on, float level);/* the held punch-in's amount at level; off: back to where it was */
+void ui_grid_amount(int on, float level);/* the held punch-in's amount at level; 0: let go (it stays), -1: let go, back */
 void ui_grid_play(void);
 void ui_grid_pad(int ch, int vel);       /* a track's sound, as its black key (REC armed: recorded); vel 1..8, 0: the track's own */
 int ui_kit_out(int i, uint8_t *raw, int cap);   /* sound i (track * 4 + slot) of the pattern on screen, as bytes */

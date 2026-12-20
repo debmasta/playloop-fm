@@ -2,6 +2,79 @@
 
 Newest first.
 
+## 2.5.5
+
+- **Fix, USB recording and MASTER (#14):** in USB ONLY and STEMS, MASTER turns only the speaker and headphones;
+  the computer records the full mix (the mix channels 5-6 in STEMS) whatever the knob says. BOTH as before.
+- **STEMS, documented:** the four track channels are taken before the mix bus, so they carry the note effects
+  (PITCH, HALF, FM, morph) but not the bus effects and reverb; those are in the mix channels.
+- **CI:** every check counts now, each on its own line (a failing one early in a chain hid the rest).
+
+## 2.5.4
+
+- **Punch-in lane, length and clock:** FX page, KNOB 2 sets the recorded lane's length (1-16 steps), KNOB 3 its
+  clock (1/16 to 1/2). At 1/4 it spans four bars over the loop. Saved with the song (older firmware plays it as
+  16 sixteenths).
+- **MIDI notes out over USB:** Setup, hold K, KNOB 3: CH 1-4 (a channel per track, with its pitch) or GM drums on
+  channel 10. Velocity from the step's volume, length from its decay. The notes go before the mirror's picture in
+  the USB queue and take a few hundred bytes a second at most: the mirror keeps its frame rate. A note on that
+  finds the queue three quarters full is left out (offs and the clock always fit).
+- **Launchpad, punch-in amount:** the amount slider (right column, a punch-in held) now stays where it was let
+  go, as KNOB 4 does. Before, it went back.
+- **Fix, clock after DRONE:** a drum genre rolled after DRONE (a quarter note a step) sets its tracks back to
+  16ths. Before, they stayed four times slower.
+- **OCT- / OCT+ in the page map's order (#13):** back and on now follow the page map (STEP, TRACKS, PITCH, GROOVE,
+  SOUND, SYNTH, RANDOM, LFO, FX, MIX, SETUP, PATTERNS, SONG, LIBRARY). Before, they went by an internal list, with
+  LFO last, so "back" could jump.
+- **Swing on the tempo card (#13):** while the tempo card shows (turn SELECT), KNOB 4 sets the swing.
+- **Patterns at once (#13):** PATTERNS page, KNOB 2: a pattern picked while playing takes over at the bar line
+  (as before) or at once, on the next step, the tracks running on where they are. Kept in the settings.
+- **BONE further from NIGHT (#13):** dark brown on sand, so it no longer looks like inverted NIGHT.
+
+## 2.5.3
+
+- **Fix, punch-in knobs (#7):** with an effect held, KNOB 1 no longer moves the pick to another effect (KNOB 4
+  then turned that one and the held effect seemed stuck). PITCH now goes in semitones (+7, a fifth, works).
+- **Fix, octave on a held step (#8):** KNOB 2 on PITCH stops at the top or bottom octave and keeps the note.
+  Before, the note was clamped at the top (a C became D#) and stayed wrong on the way down.
+- **LFO page, CLEAR (#10):** holding CLEAR there clears the tab's four LFOs (UNDO brings them back), not the
+  track's steps.
+- **LFO per hit, every Nth (#10):** KNOB 3 on a per-hit LFO picks a new value every hit, or every 2nd, 3rd or
+  4th hit of each track, held in between. Per-hit LFOs saved with older firmware stay at every hit.
+- **ALGORITHM, free to choose:** hold FX and turn ALGORITHM to put a punch-in on the knob instead of the morph
+  (MORPH is still the first choice and the default). Let go of FX to keep it; the FX page marks it with a small
+  knob, and the choice is kept in the settings. The knob then works like a DJ mixer's effect knob: off at the
+  left end, on and deeper as it turns (REPEAT shorter, HALF lower, FILTER closing, PITCH up), and it stays put.
+  A key held for the same effect wins; with REC on, the knob goes into the effect lane beside what is there.
+- **Fix, settings kept:** what SETUP changes (colours, USB out, LEDs, sync, notes in) is saved now once the
+  sequencer stands and nothing is touched for 2 s. Before, it was only saved with a library save or a stored
+  sound, and otherwise lost at power-off.
+- **Fix, FX light:** on the FX page the FX button is lit now, however the page was reached (OCT- / OCT+, the
+  HOME page map). Before, it lit only while held.
+
+## 2.5.2
+
+- **Fix, PRESETS (issue #5):** turning past T05 jumped to P08 and the T sounds could not be reached again.
+  P08 and T06 are both called "bell", and the list found a sound by its name only. It now tells them apart.
+- **SEL, not SCL:** the button beside FX is called by its printed name SEL in the manual, the help and the
+  page captions.
+
+## 2.5.1
+
+- **Mirror page, colours:** the page behind the picture now takes the FM-1's paper colour, so the mirror and the
+  screen look alike with every colour scheme (it follows a change at once), also at the edges of the view (before, the yellow of the page showed there).
+- **Mirror page, iPad:** when the MIDI app names the FM-1's ports its own way (and lists network or Bluetooth
+  sessions beside it), the page now says hello to every device but those sessions and listens to every input,
+  taking only the FM-1's own messages. Before, it heard nothing and waited for the picture for good. With no
+  answer after 5 s it says what to check and lists the ports.
+- **Mirror page, FULLSCREEN:** where the browser has no full screen or refuses it (the iPad's MIDI apps), the
+  page makes its own: the bar goes away, a tap beside the picture brings it back, FULLSCREEN again ends it (a tap beside the picture did nothing on the iPad before).
+- **Touch on every page:** on the iPad's mirrored screen the LFO page takes touch (a row picks that LFO, a tab its
+  track, ALL the tab shown tapped again), the keyboard plays the key under the finger (before: the step grid's
+  keys, not the piano drawn), TRACKS picks a track by its quarter and sets its length on its small steps (before:
+  a 4x4 grid that matched nothing drawn), MIX's rail holds a track, the page map picks a page and a finger closes
+  help.
+
 ## 2.5.0
 
 - **Step input:** REC while it stands (on a step page or the keyboard) records step by step: each note goes into the
@@ -55,11 +128,11 @@ Newest first.
   note. (Older firmware reads them as MORPH.)
 - **Fix:** the synth dice picked the drum BELL instead of the synth BELL (bell lines in euclid, hip hop, glitch,
   idm, trap, ambient played as percussion).
-- **Keyboard on the FM-1:** holding SCL on any page (or SCL again on Pitch) turns the 27 keys into a keyboard
-  for the selected track. The screen shows a piano under a KEYBOARD banner, the title reads KEYS and the SCL
+- **Keyboard on the FM-1:** holding SEL on any page (or SEL again on Pitch) turns the 27 keys into a keyboard
+  for the selected track. The screen shows a piano under a KEYBOARD banner, the title reads KEYS and the SEL
   light blinks slowly: chromatic, the C key its own note, OCT- / OCT+ an octave, KNOB 1 the track,
   KNOB 2 the octave (±3). A step now holds notes up to +39 semitones (older firmware plays them at +24). With REC on and playing, notes land on the nearest step with their pitch: synth lines played
-  in. FX held still fires the punch-ins; SCL again or another page gives the steps back.
+  in. FX held still fires the punch-ins; SEL again or another page gives the steps back.
 - **New Launchpad layout:** the 16 patterns sit bottom right as a 4 x 4 (orange, playing bright, the next one
   blinking white, used ones dim), always there beside the yellow punch-ins; the Session switch is gone. The four
   drum pads moved up beside the track pads (K S over H P). The amount slider in column 8 only takes over while a

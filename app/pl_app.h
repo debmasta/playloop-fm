@@ -81,6 +81,8 @@ typedef struct { uint32_t mask; uint8_t amt[NFXA]; uint32_t sc; } fxstep_t;   /*
 typedef struct {
     track_t t[NTRK];
     fxstep_t fx[STEPS];
+    uint8_t fx_len;                      /* the punch-in lane's length in its steps, 0: 16 (2.5.4) */
+    uint8_t fx_div;                      /* its clock: a step is 2^fx_div 16ths (0..3: 1/16 .. 1/2) */
 } pattern_t;
 
 /* ------------------------------------------------------------ sounds */
@@ -167,6 +169,9 @@ typedef struct {                         /* settings (saved with the user sounds
     uint8_t usb_only;                    /* 1: the device's own output is silent while a computer records over USB */
     int8_t sync_ofs;                     /* PlayLoop FM BT: following a clock, the steps this many 2 ms early (<0) or
                                           * late (>0) against it (the leader's audio and ours apart); SELECT turns it */
+    uint8_t notes_out;                   /* MIDI notes out over USB (2.5.4): 0 off, 1 a channel per track (1-4), 2 GM drums on 10 */
+    uint8_t pat_now;                     /* a picked pattern: 0 at the bar line, 1 at the next step (2.5.4) */
+    uint8_t algo;                        /* what ALGORITHM turns: an effect FX_*, FX_MORPH the morph (2.6) */
     uint8_t notes_ch;                    /* notes in (MIDI IN jack, USB from a computer): 0 off, else the channel 1..16 */
 } settings_t;
 
@@ -255,6 +260,11 @@ float fx_value(int k);                   /* held: live position, else recorded o
 float fx_value_of(int k, float a);
 int fx_list_index(int k, float a);
 void fx_text(int k, char *buf, int cap);
+float fx_algo_amount(int k, float v);
+extern uint32_t lane_t;                  /* 16ths since this pattern began: the punch-in lane's own clock (2.5.4) */
+extern int lane_shown;                   /* the lane's step now (its playhead) */
+extern int algo_k;                       /* the effect ALGORITHM has on now (2.6), -1 none */
+extern float algo_a;                     /* its amount 0..1 (the effect's own scale) */   /* ALGORITHM at v (0..1, on above 0): the effect's amount, deeper as it turns */
 int fx_bend(int k, float delta);         /* move an effect's macro; 1 = a list value changed */
 uint32_t fx_engine_mask(uint32_t bits);
 
@@ -326,7 +336,7 @@ int ev_keep(void);                       /* the variation into the pattern; 1 = 
 int ev_any(void);                 /* a roll of everything: new hard edits shared by all tracks */
 
 /* undo */
-enum { U_NONE, U_TRACK, U_PATTERN, U_SOUND, U_SONG, U_LANE, U_RANDOM };
+enum { U_NONE, U_TRACK, U_PATTERN, U_SOUND, U_SONG, U_LANE, U_RANDOM, U_LFO };
 void undo_touch(int kind, int a, int b); /* before an edit of that target */
 const track_t *undo_track_base(int slot, int trk);
 void undo_break(void);                   /* the next touch starts a step of its own */   /* the copy before the run of edits on it still going, or 0 */
@@ -350,6 +360,7 @@ int lfo_tgt_shown(int n, int t);        /* ... and offered now (the synth's valu
 int lfo_tgt_ok(int n, int t);            /* LFO n may aim at t (a track's own: what one track can do) */
 float lfo_wave(int n, float pos);        /* LFO n's wave at pos (steps since the start), -1..1 */
 float seq_pos_now(void);                 /* where the music is now, in steps; -1 stopped */
+int lfo_hit_every(const lfo_t *l);       /* per hit: a new value every 1..4 hits */
 extern const uint8_t LFO_RATE[NLRATE];   /* a cycle, in steps */
 void tmix_default(void);                 /* every track as before: full level, centre, no drive, full send */
 

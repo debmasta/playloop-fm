@@ -51,7 +51,7 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     return plat_flash_prog(s, off, src, n);
 }
 void plat_uboot(void) { printf("[uboot requested]\n"); }
-const char *plat_version(void) { return "PLAYLOOP FM 2.5.0 (SIM)"; }
+const char *plat_version(void) { return "PLAYLOOP FM 2.5.5 (SIM)"; }
 void plat_set_palette(int idx, int inv) { palette = idx; invert = inv; }
 void plat_set_leds_level(int lv) { (void)lv; }
 /* the Launchpad (SETUP > USB GRID): connected at once; programmer mode and RGB SysEx land in lp[] (as Tapform FM) */
@@ -60,6 +60,8 @@ static uint8_t mono_lv[16][8];                /* a monome grid's levels (model 4
 static int mono_sent;
 
 static uint32_t lp[100];
+static float sim_out_gain = 1.0f;               /* MASTER on the speaker alone (USB ONLY, STEMS) */
+int plat_out_gain(float g) { sim_out_gain = g; return 1; }
 void plat_set_usb_only(int on) { grid_want = on == 3; if (!grid_want) lp_prog_seen = 0; }
 int plat_grid_cols(void) { return sim_model == 4 ? sim_cols : 0; }
 int plat_grid_state(void) { return grid_want ? 2 : 0; }
@@ -117,6 +119,9 @@ void plat_audio_stats(uint32_t *late, uint32_t *after_flash) { *late = 0; *after
  * seq_clock_in each frame with their exact time (USB: the FM-1 stamps them) or the frame's (bt: as Bluetooth
  * bursts deliver them); xstart / xstop; xcheck: each step against the outside tick it belongs to */
 static int rt_f8, rt_fa, rt_fc;
+static int notes_on, notes_off;                 /* MIDI notes out: counted (notes) */
+static uint32_t nout_last;
+void plat_midi_msg(uint32_t m) { if ((m & 0xF0u) == 0x90u) { notes_on++; nout_last = m; } else notes_off++; }
 void plat_midi_rt(uint8_t st) { if (st == 0xF8) rt_f8++; else if (st == 0xFA) rt_fa++; else if (st == 0xFC) rt_fc++; }
 static double x_bpm, x_next;              /* samples */
 static int x_bt, x_run;
@@ -513,6 +518,11 @@ int main(int argc, char **argv)
             if (n >= 4) st->snd = (int8_t)(atoi(arg3) & 3);
             if (n >= 5) st->pit = (int8_t)atoi(arg4);
         }
+        else if (!strcmp(cmd, "tag")) {          /* tag T S: that slot's place in the sound list (K10, T06) */
+            char t[8];
+            if (!lab_browse_tag(atoi(a) & 3, atoi(b) & 3, t, sizeof t)) { t[0] = 45; t[1] = 0; }
+            printf("tag %s\n", t);
+        }
         else if (!strcmp(cmd, "setsnd")) {       /* setsnd T S NAME: a factory sound (by name) into slot S of track T */
             int f;
             char *u;
@@ -552,6 +562,28 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "chanat")) grid_event(0xD9, (uint8_t)atoi(a), 0);                    /* chanat PRESSURE */
         else if (!strcmp(cmd, "fxamt")) printf("fxamt %.2f\n", (double)S.fxamt[atoi(a) % NFX]);
         else if (!strcmp(cmd, "cur")) printf("cur track %d\n", Q.cur);                              /* the selected track 0..3 */
+        else if (!strcmp(cmd, "lfosel")) printf("lfo tab %d row %d\n", ui_lfo_grp(), ui_lfo_row() + 1);   /* LFO: the tab (0 all) and row */
+        else if (!strcmp(cmd, "len")) { int tt; printf("len"); for (tt = 0; tt < NTRK; tt++) printf(" %d", S.pat[Q.cur_slot].t[tt].len); printf("\n"); }   /* the tracks' lengths */
+        else if (!strcmp(cmd, "helpp")) printf("help %d\n", U.help);   /* the help page shown, 0 none */
+        else if (!strcmp(cmd, "keylast")) printf("keylast %d\n", ui_keys_last());   /* keyboard: the last key played */
+        else if (!strcmp(cmd, "page")) printf("page %d\n", U.page);   /* the page shown (PG_*) */
+        else if (!strcmp(cmd, "fxon")) { int k; printf("fxon algo %d", algo_k); for (k = 0; k < NFX; k++) if ((Q.shown_bits >> k) & 1u) printf(" %d", k + 1); printf("\n"); }   /* the effects at work now */
+        else if (!strcmp(cmd, "lane")) { int fk, st; printf("lane"); for (st = 0; st < STEPS; st++) { printf(" "); for (fk = 0; fk < NFX; fk++) if ((S.pat[Q.cur_slot].fx[st].mask >> fk) & 1u) printf("%d", fk + 1); if (!S.pat[Q.cur_slot].fx[st].mask) printf("."); } printf("\n"); }
+        else if (!strcmp(cmd, "where")) printf("where slot %d step %d swing %d bpm %d\n", Q.cur_slot + 1, (int)(Q.tick_count % STEPS), S.swing, S.bpm);   /* the pattern playing, its step */
+        else if (!strcmp(cmd, "notes")) printf("notes on %d off %d last %02X %d %d\n", notes_on, notes_off, nout_last & 0xFFu, (int)(nout_last >> 8 & 0x7Fu), (int)(nout_last >> 16 & 0x7Fu));   /* MIDI notes out */
+        else if (!strcmp(cmd, "outgain")) printf("outgain usb %d engine %.2f speaker %.2f\n", SET.usb_only, (double)eng_master_now(), (double)sim_out_gain);
+        else if (!strcmp(cmd, "lanepos")) printf("lanepos %d of %d, 1/%d\n", lane_shown + 1, S.pat[Q.cur_slot].fx_len ? S.pat[Q.cur_slot].fx_len : STEPS, 16 >> (S.pat[Q.cur_slot].fx_div & 3));   /* the lane's playhead */
+        else if (!strcmp(cmd, "settings")) printf("settings pal %d inv %d leds %d algo %d\n", SET.palette, SET.invert, SET.leds, SET.algo);
+        else if (!strcmp(cmd, "lit")) {   /* the buttons lit fully (LED_ON), after the LEDs are worked out */
+            int lb; ui_leds(); printf("lit %d", U.page);
+            for (lb = 0; lb < NBTN; lb++) if (pl_leds[lb] == LED_ON) printf(" %s", BTN[lb]);
+            printf("\n");
+        }
+        else if (!strcmp(cmd, "held")) printf("held %d\n", tracks_held());   /* the track key held, -1 none */
+        else if (!strcmp(cmd, "touchmap")) {   /* the key under each pixel (bit index, -1: none), for a picture of the touch areas */
+            int tx, ty; printf("touchmap\n");
+            for (ty = 0; ty < 240; ty++) { for (tx = 0; tx < 240; tx++) { uint32_t kb = ui_touch_keys(tx, ty); int kbit = -1; while (kb) { kbit++; kb >>= 1; } printf("%d ", kbit); } printf("\n"); }
+        }
         else if (!strcmp(cmd, "fxlive")) { int k; printf("fxlive"); for (k = 0; k < NFX; k++) if (Q.fx_live[k]) printf(" %d", k + 1); printf("\n"); }   /* the punch-ins held now */
         else if (!strcmp(cmd, "ev")) {      /* evolve: the changes in force, per track, and the die */
             int t, k, c[NTRK] = {0};

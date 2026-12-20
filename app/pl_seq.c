@@ -10,6 +10,10 @@ static void fxq_push(uint32_t t, uint32_t bits);
 
 song_t S PL_POOL;
 uint8_t *pl_song_mem(uint32_t *n) { *n = sizeof S; return (uint8_t *)&S; }   /* (the update's boot: free RAM) */
+uint32_t lane_t PL_POOL;
+int lane_shown PL_POOL;
+int algo_k PL_POOL;
+float algo_a PL_POOL;
 chan_t CH[NTRK];
 static struct { int8_t mode, quiet; int start; } TH[NTRK] PL_POOL;
 static int8_t G_ap[NTRK] PL_POOL, G_quiet[NTRK] PL_POOL;   /* the punch-in's anchor, worked out for all tracks at once */   /* each track's roll/repeat/half: since when (1.5);
@@ -101,6 +105,20 @@ static float fx_default_amt(int k)
     return (d->def - d->lo) / (d->hi - d->lo);
 }
 
+/* ALGORITHM on an effect (2.6): turned up, the effect goes deeper. REPEAT and HALF the other way round
+ * (shorter repeats, lower tape), FILTER from the middle (open) down to a closed low pass, PITCH from the
+ * middle up */
+float fx_algo_amount(int k, float v)
+{
+    v = pl_clampf(v, 0.0f, 1.0f);
+    switch (k) {
+    case FX_REP: case FX_HALF: return 1.0f - v;
+    case FX_FILTER: return 0.5f - 0.5f * v;
+    case FX_PITCH: return 0.5f + 0.5f * v;
+    default: return v;
+    }
+}
+
 void fx_text(int k, char *buf, int cap)
 {
     const fxdef_t *d = &FXDEF[k];
@@ -129,6 +147,10 @@ int fx_bend(int k, float delta)
 {
     float before = fx_value_of(k, S.fxamt[k]);
     S.fxamt[k] = pl_clampf(S.fxamt[k] + delta, 0.0f, 1.0f);
+    if (k == FX_PITCH) {                             /* on whole semitones */
+        float span = FXDEF[k].hi - FXDEF[k].lo;
+        S.fxamt[k] = pl_floorf(S.fxamt[k] * span + 0.5f) / span;
+    }
     return FXDEF[k].kind == 0 && fx_value_of(k, S.fxamt[k]) != before;
 }
 
@@ -299,6 +321,13 @@ void seq_trigger(int i, const step_t *st, uint32_t when, float vm)
 #ifdef PL_SIM
         { extern void sim_hit(int ch, uint32_t when, float vol, float pit, float pan, float xfm, float morph); sim_hit(i, when, v, pit, pan, xfm, m); }
 #endif
+        if (SET.notes_out) {                       /* MIDI notes out (2.5.4): a channel per track with its note, or GM drums */
+            static const uint8_t GM[NTRK] = {36, 38, 42, 39};
+            int note = SET.notes_out == 2 ? GM[i & 3] : pl_clampi(60 + (int)pl_floorf(pit + tune + 0.5f), 0, 127);
+            float gate = pl_clampf(dec * pl_powf(1.2f, dk), 0.25f, 4.0f) * 0.5f * seq_step_samples();
+            eng_midi_note(when, pl_f2u(gate), (uint8_t)(SET.notes_out == 2 ? 9 : i), (uint8_t)note,
+                          (uint8_t)pl_clampi((int)(v * vm * 127.0f + 0.5f), 1, 127));
+        }
         if (hm_on) eng_synth_mod(HM.sk[0], HM.sv[0], HM.sk[1], HM.sv[1]);
         eng_trigger(i, st->snd, when, v * pl_exp2f(0.5f * pl_log2f(v)) * vm /* (vol/8)^1.5 */,
                     pit + tune, dec * pl_powf(1.2f, dk), amt, pl_powf(1.3f, (float)(st->bln - 6)),
@@ -414,6 +443,12 @@ void tmix_default(void)
  * often, at their own setting) and all the time for the ones that sweep (FILTER, CRUSH, FUZZ, RING: the LFO moves
  * the amount itself, the depth says how far). A punch-in held by hand wins. */
 const uint8_t LFO_RATE[NLRATE] = {1, 2, 4, 8, 16, 32, 64, 128};
+static uint8_t hit_cnt[NLFO][NTRK] PL_POOL;     /* per hit: each track's hits since the last new value */
+static float hit_val[NLFO][NTRK] PL_POOL;
+
+/* per hit: a new value each Nth hit. The rate knob, from where it stood (1 bar: each hit, as before 2.5.3) up:
+ * every 2nd, 3rd, 4th */
+int lfo_hit_every(const lfo_t *l) { return l->rate > 4 ? l->rate - 3 : 1; }
 
 void lfo_default(void)
 {
@@ -538,7 +573,13 @@ static void lfo_hit(int ch, float pos, int *prob, int *dly)
                      * end too (2.0.1 let the knob's morph through there: a jump at the bottom of each wave) */
             continue;
         }
-        m = (l->shape == LS_HIT ? (float)pl_rng_range(&RNG, -1000, 1000) / 1000.0f : lfo_wave(n, pos)) * (float)l->dep / 100.0f;
+        if (l->shape == LS_HIT) {                   /* a new value every hit, or every 2nd, 3rd, 4th (2.5.3, #10) */
+            int ev = lfo_hit_every(l);
+            if (hit_cnt[n][ch] % ev == 0) hit_val[n][ch] = (float)pl_rng_range(&RNG, -1000, 1000) / 1000.0f;
+            hit_cnt[n][ch] = (uint8_t)((hit_cnt[n][ch] + 1) % ev);
+            m = hit_val[n][ch];
+        } else m = lfo_wave(n, pos);
+        m *= (float)l->dep / 100.0f;
         if (l->tgt >= LT_SYN) {                    /* a synth's own value, for this note (the engine moves it) */
             int sk = l->tgt - LT_SYN + 1, j;
             for (j = 0; j < ns; j++) if (HM.sk[j] == sk) break;   /* the same value twice: they add up */
@@ -584,6 +625,7 @@ void pattern_clear(int slot)
     int i;
     for (i = 0; i < NTRK; i++) track_init(&S.pat[slot].t[i]);
     pl_memset(S.pat[slot].fx, 0, sizeof S.pat[slot].fx);
+    S.pat[slot].fx_len = S.pat[slot].fx_div = 0;
 }
 
 void pattern_copy(int dst, int src)      /* the notes and the kit */
@@ -625,6 +667,7 @@ void seq_init(void)
     pl_memset(&Q, 0, sizeof Q);
     Q.queued = -1;
     Q.focus_fx = -1;
+    algo_k = -1;
     Q.solo = -1;
     for (i = 0; i < NTRK; i++) Q.live_skip[i] = -1;
     for (i = 0; i < 16; i++) { Q.ring_t[i] = 0; Q.ring_slot[i] = -1; }
@@ -643,6 +686,7 @@ static void start_here(void)
     int i;
     for (i = 0; i < NTRK; i++) { CH[i].pos = -1; CH[i].loop = 0; CH[i].shown = -1; }
     Q.tick_count = 0;
+    lane_t = 0;
     Q.song_pos = Q.run_from;
     Q.song_left = 0;
     Q.hold_mode = 0;
@@ -682,11 +726,19 @@ void seq_toggle(void) { if (Q.playing) seq_stop(); else seq_start(); }
 static void tick(uint32_t t)
 {
     pattern_t *pat;
-    int bpos, live, mode, anchor = 0, rep_len, ratchet, skip = 0, i, k;
+    int bpos, live, mode, anchor = 0, rep_len, ratchet, skip = 0, i, k, lane_first;
     uint32_t sw;
     uint32_t bits = 0;
     float dur;
 
+    if (Q.queued >= 0 && SET.pat_now && !S.song_on && Q.tick_count % STEPS != 0) {   /* at once: on this step */
+        int before = Q.cur_slot;                   /* (the tracks run on where they are, 2.5.4) */
+        Q.cur_slot = Q.queued;
+        Q.queued = -1;
+        Q.slot_pop = 0;
+        seq_enter_slot(Q.cur_slot, before);
+        lane_t = 0;
+    }
     if (Q.tick_count % STEPS == 0) {               /* bar line: change pattern here */
         int before = Q.cur_slot;
         if (S.song_on && Q.song_left > 1 && Q.song_pos > 0 && S.song[Q.song_pos - 1] > 0) {
@@ -711,6 +763,7 @@ static void tick(uint32_t t)
             for (i = 0; i < NTRK; i++) { CH[i].pos = -1; CH[i].loop = 0; }
             Q.slot_pop = 0;
             seq_enter_slot(Q.cur_slot, before);
+            lane_t = 0;
         }
     }
 
@@ -718,8 +771,15 @@ static void tick(uint32_t t)
 
     /* punch-in automation: record the held fx, erase, or play the lane back */
     pat = &S.pat[Q.cur_slot];
-    bpos = (int)(Q.tick_count % STEPS);
-    Q.bar_shown = bpos;
+    Q.bar_shown = (int)(Q.tick_count % STEPS);
+    {   /* the lane runs on its own clock and length (2.5.4): bpos is its step; a step of /4 spans four 16ths, the
+         * first of them clears what a held effect records, the others add to it */
+        uint32_t ld = 1u << (pat->fx_div & 3u), ll = pat->fx_len ? pat->fx_len : STEPS;
+        bpos = (int)((lane_t / ld) % ll);
+        lane_first = lane_t % ld == 0u;
+        lane_shown = bpos;
+        lane_t++;
+    }
 #define FX_HELD(k) (Q.fx_live[k] || ((Q.fx_tap >> (k)) & 1u))   /* held, or tapped since the last step */
     for (k = 0, live = 0; k < NFX; k++) live |= FX_HELD(k);
     if (Q.rec_arm) {
@@ -728,7 +788,7 @@ static void tick(uint32_t t)
             pat->fx[bpos].mask = 0; pat->fx[bpos].sc = 0;
         } else if (live) {
             fxstep_t *e = &pat->fx[bpos];
-            e->mask = 0; e->sc = 0;
+            if (lane_first) { e->mask = 0; e->sc = 0; }
             for (k = 0; k < NFX; k++)
                 if (FX_HELD(k)) {
                     int j = fx_note_idx(k);
@@ -740,7 +800,15 @@ static void tick(uint32_t t)
                         if (j == NX_CRUSH && ((e->mask >> FX_FILTER) & 1u)) v = (!old || !v) ? 0u : (old | v);
                         e->sc = (e->sc & ~(15u << b)) | (v << b);
                     }
+                } else if (k == algo_k) {          /* ALGORITHM turned up: recorded as a held one is (2.5.5) */
+                    e->mask |= 1u << k;
+                    e->amt[FXA(k)] = (uint8_t)(algo_a * 255.0f + 0.5f);
                 }
+            Q.lane_pop[bpos] = 0;
+        } else if (algo_k >= 0) {                   /* only ALGORITHM: into the lane, beside what is there */
+            fxstep_t *e = &pat->fx[bpos];
+            e->mask |= 1u << algo_k;
+            e->amt[FXA(algo_k)] = (uint8_t)(algo_a * 255.0f + 0.5f);
             Q.lane_pop[bpos] = 0;
         }
     }
@@ -759,6 +827,11 @@ static void tick(uint32_t t)
         if (k < NFXA && !FX_HELD(k) && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
             int j = fx_note_idx(k);
             on = 1;
+            if (j >= 0) fx_esc[j] = 0;
+        }
+        if (!FX_HELD(k) && k == algo_k) {          /* ALGORITHM on it: over the lane and LFOs (2.5.5) */
+            int j = fx_note_idx(k);
+            on = 1; a = algo_a;
             if (j >= 0) fx_esc[j] = 0;
         }
         Q.fx_on[k] = (uint8_t)on;
@@ -1023,6 +1096,7 @@ void seq_apply_fx(void)
     }
     if (!Q.playing) { fxq_due = 0; fxq_has = 0; pl_memset(fxq_ok, 0, sizeof fxq_ok); }
     bits = Q.live_bits ? Q.live_bits : fxq_due;
+    if (algo_k >= 0) bits |= 1u << algo_k;   /* ALGORITHM: at once, also while stopped */
     {   /* the LFOs that sweep an effect on the mix: now, not by the step (a hand on it wins) */
         static const uint8_t SW[4] = {FX_FILTER, FX_CRUSH, FX_FUZZ, FX_RING};
         float pos = seq_pos_now(), a;
@@ -1030,7 +1104,7 @@ void seq_apply_fx(void)
         for (j = 0; j < 4; j++) {
             k = SW[j];
             lfo_amt[j] = -1.0f;
-            if (pos < 0.0f || Q.fx_live[k]) continue;
+            if (pos < 0.0f || Q.fx_live[k] || k == algo_k) continue;
             {   /* (the mix: only the LFOs for all tracks; two on one effect: the more) */
                 int aim = 0, on = 0;   /* (n: the outer one) */
                 for (n = 0; n < NLFOS; n++)

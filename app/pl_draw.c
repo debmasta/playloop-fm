@@ -112,6 +112,7 @@ static int hdr_kind(void)
     if (U.overlay == OV_TEMPO) return 1;
     if (U.overlay == OV_MORPH) return 2;
     if (U.overlay == OV_PRESET) return 3;
+    if (U.overlay == OV_PICK) return 4;
     return 0;
 }
 
@@ -358,8 +359,15 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
     case PG_LFO: {
         const lfo_t *l = &S.lfo[ui_lfo_sel()];
         slot_label(&k[1], "Shape"); pl_strncpy(k[1].value, LSHAPE[l->shape % NLSHAPE], 20); k[1].frac = l->shape / (float)(NLSHAPE - 1);
-        slot_label(&k[2], "Rate"); pl_strncpy(k[2].value, l->shape == LS_HIT ? "EVERY HIT" : LRATE[l->rate % NLRATE], 20);
-        k[2].frac = l->rate / (float)(NLRATE - 1);
+        slot_label(&k[2], "Rate");
+        if (l->shape == LS_HIT) {                        /* each hit, or every 2nd, 3rd, 4th */
+            static const char *const EV[4] = {"EVERY HIT", "EVERY 2ND", "EVERY 3RD", "EVERY 4TH"};
+            pl_strncpy(k[2].value, EV[(lfo_hit_every(l) - 1) & 3], 20);
+            k[2].frac = (lfo_hit_every(l) - 1) / 3.0f;
+        } else {
+            pl_strncpy(k[2].value, LRATE[l->rate % NLRATE], 20);
+            k[2].frac = l->rate / (float)(NLRATE - 1);
+        }
         slot_label(&k[0], "Target"); pl_strncpy(k[0].value, lfo_tgt_name(l->tgt), 20); k[0].frac = l->tgt / (float)(NLTGT - 1);
         slot_label(&k[3], "Depth"); g_fmt(k[3].value, 20, "%+d", l->dep); k[3].frac = l->dep / 100.0f; k[3].bi = 1;
         if (ui_lfo_grp()) g_fmt(cap, capn, "LFO %d of %c", ui_lfo_row() + 1, TRK[ui_lfo_grp() - 1]);
@@ -500,7 +508,15 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
     }
     case PG_PATTERN:
         slot_label(&k[0], "Tempo"); g_itoa(S.bpm, k[0].value); k[0].frac = (S.bpm - 40) / 200.0f;
-        k[1].empty = k[2].empty = k[3].empty = 1;
+        slot_label(&k[1], "Switch"); pl_strncpy(k[1].value, SET.pat_now ? "AT ONCE" : "AT BAR", 20);
+        k[1].frac = SET.pat_now ? 1.0f : 0.0f;
+        {   /* the pattern's punch-in lane: its length and clock (2.5.4; on the FX page in PlayLoop FM, here in the BT fork) */
+            const pattern_t *pt = &S.pat[Q.cur_slot];
+            static const char *const LD[4] = {"1/16", "1/8", "1/4", "1/2"};
+            int ll = pt->fx_len ? pt->fx_len : STEPS;
+            slot_label(&k[2], "FX lane"); g_fmt(k[2].value, 20, "%d STEPS", ll); k[2].frac = (ll - 1) / 15.0f;
+            slot_label(&k[3], "Lane clock"); pl_strncpy(k[3].value, LD[pt->fx_div & 3], 20); k[3].frac = (pt->fx_div & 3) / 3.0f;
+        }
         g_fmt(cap, capn, "Pattern %d", Q.cur_slot + 1);
         *hint = ui_pattern_held() >= 0 ? "tap: copy, ENV: kit to all" : "hold one, tap: copy";
         break;
@@ -572,7 +588,9 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
                 pl_strncpy(cap, plat_version(), (size_t)capn);
             }
         }
-        if (tracks_held() >= 0) {      /* a track key held: KNOB 4 the notes in channel */
+        if (tracks_held() >= 0) {      /* a track key held: KNOB 3 notes out (2.5.4), KNOB 4 the notes in channel */
+            static const char *const NO[3] = {"OFF", "CH 1-4", "GM CH 10"};
+            slot_label(&k[2], "Notes out"); pl_strncpy(k[2].value, NO[SET.notes_out % 3], 20); k[2].frac = SET.notes_out / 2.0f;
             slot_label(&k[3], "Notes in");
             if (SET.notes_ch) g_fmt(k[3].value, 20, "CH %d", SET.notes_ch); else pl_strncpy(k[3].value, "OFF", 20);
             k[3].frac = SET.notes_ch / 16.0f;
@@ -772,7 +790,29 @@ static void draw_layer(int kind)
         if (S.swing <= 50) pl_strncpy(b, "Swing off", sizeof b); else g_fmt(b, sizeof b, "Swing %d%%", S.swing);
         g_text(b, 12, off + 160, C_PAPER);
         g_disc(GW - 24, off + 167, on ? 9 : 4, C_PAPER);
-        g_text("Turn SELECT", 12, off + 214, C_PAPER);
+        g_text("SELECT tempo, KNOB 4 swing", 12, off + 214, C_PAPER);
+    } else if (kind == 4) {                            /* FX held, ALGORITHM turned: what the knob turns */
+        int k = SET.algo % NFX, i;
+        scene_big(k, fx_clock[k], 33);
+        g_caps("ALGORITHM", 8, 8, 2, C_PAPER);
+        g_caps(FXNAME[k], 8, 22, 4, C_PAPER);
+        for (i = 0; i < NFX; i++) {                    /* the 32, two rows as the two banks: where it is */
+            int cx = 8 + (i % 16) * 14, cy = 192 + (i / 16) * 12;
+            if (i == k) g_fill(cx, cy, 12, 10, C_PAPER); else g_rect(cx, cy, 12, 10, C_PAPER);
+        }
+        g_text("Let go of FX to keep it", 8, 220, C_PAPER);
+    } else if (kind == 2 && SET.algo % NFX != FX_MORPH && U.morph_trk < 0) {   /* ALGORITHM on an effect: 0 off, then on, deeper */
+        int k = SET.algo % NFX;
+        char lab[20], val[24];
+        scene_big(k, fx_clock[k], 33);
+        g_caps(FXNAME[k], 8, 8, 4, C_PAPER);
+        pl_strncpy(lab, FXDEF[k].label, sizeof lab);
+        upcase(lab);
+        if (ui_algo_v() <= 0.0f) pl_strncpy(val, "OFF", sizeof val); else { fx_text(k, val, sizeof val); upcase(val); }
+        g_caps(lab, 8, 209, 2, C_PAPER);
+        g_caps_r(val, GW - 8, 206, 3, C_PAPER);
+        g_rect(8, 225, GW - 16, 8, C_PAPER);
+        g_fill(10, 227, (int)((GW - 20) * pl_clampf(ui_algo_v(), 0, 1) + 0.5f), 4, C_PAPER);
     } else if (kind == 2) {                            /* morph */
         int mt = U.morph_trk >= 0 && U.morph_trk < NTRK ? U.morph_trk : -1;   /* a track's own, or the song's */
         float mv = mt >= 0 ? S.tmorph[mt] : S.morph;
@@ -858,7 +898,7 @@ static void draw_help(void)
          "1 2 3 4: sound of the track", "M: mute   hold M: solo", "M + K S H P: mute that track", "C held: clear   U: undo"},
         {"KNOB 1-4: values of the page", "SELECT: tempo (HOME held: page)", "ALGORITHM: morph all sounds", "PRESETS: browse the sound",
          "MASTER: volume", "Step: level, ratchet, chance", "OCT- / OCT+: page back, on", "OCT- + OCT+: this help"},
-        {"HOME steps, again: tracks", "SCL pitch, held: keys", "ENV sound, again: dice", "EDIT synth   ARP random",
+        {"HOME steps, again: tracks", "SEL pitch, held: keys", "ENV sound, again: dice", "EDIT synth   ARP random",
          "FX punch-in   GLO mix, setup", "SEQ patterns, again: song", "SAVE library", "PLAY start   REC record"},
         {"FX held + white keys: effects", "Effect held: KNOB 4 its amount", "REC: K S H P drum, C held erase", "Patterns: hold one, tap another", "MIX, K S H P held: track mix",
          "Library: hold a key to load", "SAVE twice: save the song", "K S H P held + ARP: humanize"},
@@ -934,8 +974,44 @@ static int rail_page(void)
 uint32_t ui_touch_keys(int x, int y)
 {
     int cw = rail_page() ? 44 : 55, c, r;
-    if (U.help || U.nav || y < GY || y >= GY + 4 * CHT + 3 * GP) return 0;
-    if (U.page == PG_MIX || U.page == PG_SETUP || U.page == PG_SYNTH) return 0;
+    if (U.help) return 1u << WHITE_KEY[0];             /* help: any key closes it, so does a finger (2.5) */
+    if (ui_keys() && !U.nav) {                          /* the keyboard (2.5): the key drawn under the finger */
+        int x0 = 6, kw = 11, y0 = 46, kh = 92, bh = 56, i, b;
+        if (y < y0 || y >= y0 + kh || x < x0 || x >= x0 + 16 * kw) return 0;
+        if (y < y0 + bh)                                /* the black keys first: they lie on top */
+            for (b = 0; b < NBK; b++)
+                for (i = 0; i < 16; i++)
+                    if (WHITE_KEY[i] == BLACK_KEY[b] - 1 && x >= x0 + (i + 1) * kw - 3 && x < x0 + (i + 1) * kw + 4)
+                        return 1u << BLACK_KEY[b];
+        return 1u << WHITE_KEY[(x - x0) / kw];
+    }
+    if (y < GY || y >= GY + 4 * CHT + 3 * GP) return 0;
+    if (U.page == PG_TRACK && !U.nav) {                 /* TRACKS (2.5): a track's quarter picks it; on the one
+                                                         * picked, its small steps set where it ends (as the keys) */
+        int t = (x >= GX + 118 ? 1 : 0) + (y >= GY + 4 + 92 ? 2 : 0), qx = GX + (t % 2) * 118, qy = GY + 4 + (t / 2) * 92;
+        int gx = qx + 32;
+        if (t == Q.cur && x >= gx - 1 && x < gx + 80 && y >= qy - 1 && y < qy + 80) {
+            c = (x - gx + 1) / 20; r = (y - qy + 1) / 20;
+            return 1u << WHITE_KEY[(r > 3 ? 3 : r) * 4 + (c > 3 ? 3 : c)];
+        }
+        return 1u << BLACK_KEY[BK_K + t];
+    }
+    if (U.page == PG_MIX && !U.nav) {                   /* MIX (2.5): the rail's tabs, held: that track's mix */
+        if (x < RAIL_X - GP / 2) return 0;
+        r = (y - GY + GP / 2) / (CHT + GP); if (r > 3) r = 3;
+        return 1u << BLACK_KEY[BK_K + r];
+    }
+    if (!U.nav && (U.page == PG_SETUP || U.page == PG_SYNTH)) return 0;   /* (knobs only) */
+    if (U.page == PG_LFO && !U.nav) {                  /* LFO (2.5): the rows are keys 1-4, the tabs K S H P */
+        if (x >= RAIL_X - GP / 2) {                    /* (ALL: the tab shown tapped again, as on the device) */
+            int t = (y - GY + 2) / (33 + 4);
+            if (t > NTRK) t = NTRK;
+            if (t == 0) return ui_lfo_pick() ? 1u << BLACK_KEY[BK_K + ui_lfo_pick() - 1] : 0;
+            return 1u << BLACK_KEY[BK_K + t - 1];
+        }
+        r = (y - GY + 2) / (42 + 4); if (r > 3) r = 3;
+        return x >= GX ? 1u << BLACK_KEY[BK_S1 + r] : 0;
+    }
     r = (y - GY + GP / 2) / (CHT + GP); if (r > 3) r = 3;
     if (rail_page() && x >= RAIL_X - GP / 2 && x < RAIL_X + RAIL_W) return 1u << BLACK_KEY[BK_K + r];
     if (x < GX || x >= GX + 4 * cw + 3 * GP) return 0;
@@ -1606,12 +1682,16 @@ static void draw_fx_grid(void)
         if (fx_note_idx(k) >= 0) g_fill(x + CW - 5, y + 2, 3, 3, C_INK);   /* a dot: a track pad can keep it to its track */
         fx_anim(k, x + CW / 2 - 12, y + 1, (live || shown) ? fx_clock[k] : FX_POSE[k], C_INK);   /* still at rest */
         g_caps_c(FXNAME[k], x + CW / 2, y + 27, 1, C_INK);
-        for (s = 0; s < STEPS; s++) {                  /* the lane: a tick where the effect is recorded */
+        for (s = 0; s < (pat->fx_len ? pat->fx_len : STEPS); s++) {   /* the lane (its length): a tick where recorded */
             int tx = x + CW / 2 - 16 + s * 2;
             if ((pat->fx[s].mask >> k) & 1u) g_fill(tx, y + 34, 2, 4, C_INK);
             else if (s % 4 == 0) g_pixel(tx, y + 37, C_INK);
         }
-        if (Q.playing) g_fill(x + CW / 2 - 16 + Q.bar_shown * 2, y + 33, 2, 6, C_XOR);
+        if (Q.playing) g_fill(x + CW / 2 - 16 + lane_shown * 2, y + 33, 2, 6, C_XOR);
+        if (k == SET.algo % NFX && k != FX_MORPH) {    /* on ALGORITHM: a little knob, top left, clear of the edge */
+            g_disc(x + 7, y + 8, 3, C_INK);
+            g_fill(x + 7, y + 5, 1, 3, C_PAPER);
+        }
         if (live || shown) g_fill(x, y, CW, CHT, C_XOR);
         if (U.page == PG_FX && k == (Q.focus_fx < 0 ? 16 * U.fxb : Q.focus_fx)) cursor_brackets(i, 3);
     }
@@ -1775,7 +1855,10 @@ static void draw_lfo(void)
         }
         g_fmt(b, sizeof b, "%+d", l->dep);
         g_caps_r(b, x + LF_W - 6, y + 5, 2, C_INK);
-        if (l->shape == LS_HIT) pl_strncpy(b, "Per hit", sizeof b);
+        if (l->shape == LS_HIT) {
+            static const char *const PH[4] = {"Per hit", "Per 2nd hit", "Per 3rd hit", "Per 4th hit"};
+            pl_strncpy(b, PH[(lfo_hit_every(l) - 1) & 3], sizeof b);
+        }
         else g_fmt(b, sizeof b, "%s, %s", LSHAPE_T[l->shape % NLSHAPE], LRATE_T[l->rate % NLRATE]);
         g_text(b, tx, y + 18, C_INK);
         {   /* the depth: a bar from the middle */

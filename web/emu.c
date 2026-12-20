@@ -40,6 +40,7 @@ static uint8_t rgba[240 * 240 * 4];
 
 /* (no MIDI, no Bluetooth in the browser) */
 void plat_midi_rt(uint8_t st) { (void)st; }
+void plat_midi_msg(uint32_t m) { (void)m; }
 int plat_bt_avail(void) { return 0; }
 void plat_bt_enable(int on) { (void)on; }
 int plat_bt_state(void) { return 0; }
@@ -74,10 +75,11 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     return plat_flash_prog(s, off, src, n);
 }
 void plat_uboot(void) { uboot = 1; }
-const char *plat_version(void) { return "PLAYLOOP FM 2.5.0 (BROWSER)"; }
+const char *plat_version(void) { return "PLAYLOOP FM 2.5.5 (BROWSER)"; }
 void plat_set_palette(int idx, int inv) { palette = idx; invert = inv; }
 void plat_set_leds_level(int lv) { (void)lv; }
 void plat_set_usb_only(int on) { (void)on; }
+int plat_out_gain(float g) { (void)g; return 0; }
 int plat_grid_state(void) { return 0; }      /* (no Launchpad or grid in the browser) */
 int plat_grid_cols(void) { return 0; }
 int plat_grid_room(void) { return 0; }

@@ -16,7 +16,9 @@
   html, body { margin: 0; background: var(--y); color: var(--k); }
   body { overflow-x: hidden; -webkit-tap-highlight-color: transparent;
     font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
-  body.live { background: var(--k); overflow: hidden; height: 100%; }
+  html.live, body.live { background: var(--bg, var(--k)); }
+  html.live, html.live body { height: 100%; }
+  body.live { overflow: hidden; }  /* --bg: the FM-1's paper colour */
   #intro, #bar { -webkit-user-select: none; user-select: none; }
   ::selection { background: var(--k); color: var(--y); }
   svg.px { display: block; shape-rendering: crispEdges; fill: currentColor; overflow: visible; }
@@ -79,6 +81,7 @@
     padding: 10px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     background: var(--k); color: var(--y); box-shadow: 0 -2px 0 var(--y); transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
   body.live #bar { display: flex; }
+  body.pfull { overflow: hidden; }
   body.hide #bar { transform: translateY(calc(100% + 4px)); pointer-events: none; }
   #status { flex: 1; min-width: 0; overflow: hidden; }
   #bar button { color: var(--k); background: var(--y); padding: 10px 14px; --n: 8px; }
@@ -176,7 +179,7 @@
     <p>The four tracks are <kbd>K</kbd> kick, <kbd>S</kbd> snare, <kbd>H</kbd> hat and <kbd>P</kbd> perc. Each
       track has four sounds. The screen sits right above the keys: every column of steps lines up with its white
       key, and the bar at the bottom shows what <kbd>KNOB 1–4</kbd> do on this page.</p>
-    <p class="note">For PlayLoop FM 2.5.0. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
+    <p class="note">For PlayLoop FM 2.5.5. Online, with the mirror: <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>.<span class="pdf"> <a href="playloop-fm-manual.pdf" download>Download this manual as a PDF</a>.</span></p>
   </section>
 
   <section>
@@ -188,16 +191,16 @@
         <tr><td><kbd>K S H P</kbd></td><td>Pick a track. Stopped: you hear it; running: silent. With <kbd>REC</kbd>: play it in live.</td></tr>
         <tr><td><kbd>1 2 3 4</kbd></td><td>The track's sound, heard only while stopped. With steps held: only those steps.</td></tr>
         <tr><td><kbd>M</kbd></td><td>Tap: mute, tap again: play. Hold: solo, hold again: play. <kbd>M</kbd> + track key: mute that track.</td></tr>
-        <tr><td><kbd>C</kbd></td><td>Hold: clear the page (track, pattern, effect lane).</td></tr>
+        <tr><td><kbd>C</kbd></td><td>Hold: clear the page (track, pattern, effect lane; on the LFO page the tab's four LFOs; <kbd>UNDO</kbd> brings them back).</td></tr>
         <tr><td><kbd>U</kbd></td><td>Undo. Hold: redo.</td></tr>
       </table>
       <table>
         <tr><td><kbd>KNOB 1–4</kbd></td><td>The four values at the bottom of the screen.</td></tr>
-        <tr><td><kbd>SELECT</kbd></td><td>Tempo.</td></tr>
-        <tr><td><kbd>ALGORITHM</kbd></td><td>Morph: blend all sounds towards their targets.</td></tr>
+        <tr><td><kbd>SELECT</kbd></td><td>Tempo. While the tempo card shows, <kbd>KNOB 4</kbd> sets the swing.</td></tr>
+        <tr><td><kbd>ALGORITHM</kbd></td><td>Morph: blend all sounds towards their targets. Hold <kbd>FX</kbd> and turn it to put a punch-in on it instead (see Effects).</td></tr>
         <tr><td><kbd>PRESETS</kbd></td><td>Browse sounds: factory first, then your own.</td></tr>
         <tr><td><kbd>MASTER</kbd></td><td>Volume.</td></tr>
-        <tr><td><kbd>OCT− OCT+</kbd></td><td>Page back and on. Both together: help.</td></tr>
+        <tr><td><kbd>OCT− OCT+</kbd></td><td>Page back and on, in the order of the page map. Both together: help.</td></tr>
         <tr><td><kbd>PLAY REC</kbd></td><td>Start and stop. Record: live while it plays, step by step while it stands.</td></tr>
       </table>
     </div>
@@ -224,7 +227,7 @@
       <tr><th>BUTTON</th><th>PAGE</th><th>KNOB 1 · 2 · 3 · 4</th></tr>
       <tr><td><kbd>HOME</kbd></td><td>Step</td><td>Level · Ratchet (1–6 hits) · Chance · Loops (play only on loop n of m)</td></tr>
       <tr><td><kbd>HOME</kbd> again</td><td>Tracks</td><td>Length of K · S · H · P. A white key ends the picked track there. Hold a track key + knob: its clock, x2 · x1 · /2 · /4 (1/32 to 1/4), shown under its length.</td></tr>
-      <tr><td><kbd>SCL</kbd></td><td>Pitch, held: keyboard</td><td>Note · Octave · Bend · Bend rate</td></tr>
+      <tr><td><kbd>SEL</kbd></td><td>Pitch, held: keyboard</td><td>Note · Octave · Bend · Bend rate</td></tr>
       <tr><td><kbd>LFO</kbd></td><td>Groove</td><td>Delay · Pan · Note length · Swing (whole song)</td></tr>
       <tr><td><kbd>LFO</kbd> again</td><td>LFO</td><td>Target · Shape · Rate · Depth of one LFO; K S H P tabs, 1–4 rows (see LFO below).</td></tr>
       <tr><td><kbd>ENV</kbd></td><td>Sound</td><td>Tune · Decay · Tone · Morph target. <kbd>ENV</kbd> again: roll the dice on the sound, gently first, then harder. Hold <kbd>ENV</kbd>: roll the whole kit, wide (all 16 sounds, each its own way; the notes stay).</td></tr>
@@ -252,17 +255,17 @@
       past the percussion to the T sounds (T01 rubber to T12 grit), or on the Synth page turn <b>VOICE</b> (knob 1 of
       the first column) up to <b>SYNTH</b>; turned back down it is a drum again. A synth sits in a track like any
       other sound, so a track can mix drums and notes.</p>
-    <p>The steps play the notes: <b>Note</b> and <b>Octave</b> on the Pitch page (<kbd>SCL</kbd>), the length on the
+    <p>The steps play the notes: <b>Note</b> and <b>Octave</b> on the Pitch page (<kbd>SEL</kbd>), the length on the
       Groove page. On a synth, <b>Bend</b> becomes <b>Filter</b>, how far each note opens the filter (0 none,
       negative closes it), and <b>Rate</b> becomes <b>F.Decay</b>, how long that takes: an accent per step.
       Tune, Decay, Tone (the filter) and Morph on the Sound page, the LFOs, FM, PITCH and the dice work on it too;
       the dice keep its notes.</p>
-    <p><b>Keyboard:</b> hold <kbd>SCL</kbd> on any page, or tap it again on the Pitch page. The screen shows a piano
-      with a black KEYBOARD banner and the title reads KEYS; the <kbd>SCL</kbd> light blinks slowly all the while. Now all 27 keys play
+    <p><b>Keyboard:</b> hold <kbd>SEL</kbd> on any page, or tap it again on the Pitch page. The screen shows a piano
+      with a black KEYBOARD banner and the title reads KEYS; the <kbd>SEL</kbd> light blinks slowly all the while. Now all 27 keys play
       the selected track chromatically, the C key (the fifth white key) its own note. <kbd>OCT-</kbd> and
       <kbd>OCT+</kbd> shift an octave (±3; a step keeps notes from two octaves down to three up, higher ones are recorded an octave lower), KNOB 1 picks the track, KNOB 2 the octave, KNOB 3 and 4 stay the next
       note's bend (Filter on a synth). With <kbd>REC</kbd> on and playing, each note lands on the nearest step with
-      its pitch. <kbd>FX</kbd> held still fires the punch-ins. <kbd>SCL</kbd> again, or any other page: the keys
+      its pitch. <kbd>FX</kbd> held still fires the punch-ins. <kbd>SEL</kbd> again, or any other page: the keys
       are steps again.</p>
     <p><b>Step input:</b> press <kbd>REC</kbd> while it stands, on a step page or the keyboard. The sequencer waits:
       each note goes into the write position and the position moves on a step (past the track's end back to step 1).
@@ -324,7 +327,7 @@
         note.</li>
       <li><kbd>KNOB 2</kbd> Shape: sine, triangle, ramp, square, S+H (a new value each cycle), drift (a slow random
         glide), per hit (a new value for every note).</li>
-      <li><kbd>KNOB 3</kbd> Rate: 1/16 to 8 bars per cycle.</li>
+      <li><kbd>KNOB 3</kbd> Rate: 1/16 to 8 bars per cycle. With per hit: a new value every hit, or every 2nd, 3rd or 4th hit of each track (it holds in between).</li>
       <li><kbd>KNOB 4</kbd> Depth, -100 to +100 (minus turns the wave over). For switching effects it sets how
         often they come on.</li>
     </ul>
@@ -344,8 +347,17 @@
     <ul class="fx" aria-label="The 16 punch-in effects on white keys 1 to 16, with what KNOB 4 sets">
       <li>REP<small>length</small></li><li>ROLL<small>ratchet</small></li><li>HALF<small>tape</small></li><li>SKIP<small>chance</small></li><li>REV<small>length</small></li><li>TAPE<small>brake</small></li><li>ECHO<small>time</small></li><li>SPEW<small>feedback</small></li><li>FILTER<small>cutoff</small></li><li>SWEEP<small>rate</small></li><li>CRUSH<small>grit</small></li><li>FUZZ<small>gain</small></li><li>RING<small>pitch</small></li><li>FM<small>amount</small></li><li>PITCH<small>shift</small></li><li>MORPH<small>depth</small></li>
     </ul>
+    <p><b>On ALGORITHM:</b> hold <kbd>FX</kbd> and turn <kbd>ALGORITHM</kbd> to choose which effect the knob
+      turns: MORPH (as always) or one of the punch-ins. Let go of <kbd>FX</kbd> to keep it; the FX page marks it
+      with a small knob, and it stays after power-off. Then the knob works like an effect knob on a DJ mixer: at
+      the left end the effect is off, turned up it comes in and goes deeper (REPEAT shorter, FILTER closes, PITCH
+      rises), and it stays where you leave it. A key held for the same effect wins. With <kbd>REC</kbd> on, the
+      knob lands in the effect lane beside what is there.</p>
     <p><b>Record them:</b> press <kbd>REC</kbd>, then hold effects. They land in the effect lane and play back with
       the pattern. <kbd>REC</kbd> + hold <kbd>C</kbd> erases the lane as it passes.</p>
+    <p><b>The lane's length:</b> on the FX page, <kbd>KNOB 2</kbd> sets how many steps the lane has (1–16) and
+      <kbd>KNOB 3</kbd> its clock (1/16, 1/8, 1/4, 1/2). At 1/4 with 16 steps the lane spans four bars and runs
+      against the loop; effects are recorded on its grid (coarser). It starts again with each new pattern.</p>
   </section>
 
   <section>
@@ -356,6 +368,9 @@
         <p>A song holds 16 patterns. Each pattern has its own kit, so rolling new sounds in one leaves the others
           alone. An empty pattern takes the kit that is playing. On the Song page, each position plays a pattern up
           to 8 times.</p>
+        <p>On the Patterns page, <kbd>KNOB 2</kbd> sets when a pattern picked while playing takes over: <b>at bar</b>
+          (at the next bar line) or <b>at once</b> (on the next step, the tracks run on where they are). The choice
+          is kept in the settings.</p>
       </div>
       <div>
         <h3>Saving</h3>
@@ -375,10 +390,11 @@
         <table>
           <tr><td><kbd>BOTH</kbd></td><td>Speaker, headphones and USB.</td></tr>
           <tr><td><kbd>ONLY</kbd></td><td>Silent on the device while a computer records.</td></tr>
-          <tr><td><kbd>STEMS</kbd></td><td>Six channels to the computer: K S H P and the mix.</td></tr>
+          <tr><td><kbd>STEMS</kbd></td><td>Six channels to the computer: K S H P and the mix. The four tracks are taken before the mix bus: they carry the note effects (PITCH, HALF, FM, morph), not the bus effects and reverb, which are in the mix.</td></tr>
           <tr><td><kbd>GRID</kbd></td><td>A controller on the FM-1's USB port plays along.</td></tr>
           <tr><td><kbd>DRUM</kbd></td><td>A pad controller plays the tracks.</td></tr>
         </table>
+        <p>In <kbd>ONLY</kbd> and <kbd>STEMS</kbd>, <kbd>MASTER</kbd> turns only the speaker and headphones: the computer records the full mix whatever the knob says.</p>
       </div>
       <div>
         <h3>Sync</h3>
@@ -406,6 +422,12 @@
           37 rim, 39 clap, 42/44/46 hats, 49 crash (H), toms on P. Any other note: note mod 16, in the order
           K1–K4, S1–S4, H1–H4, P1–P4. Setup shows the last note and where it went. A DIN pad needs a DIN-to-3.5 mm
           MIDI adapter (the same as for clock).</p>
+        <h3>Notes out</h3>
+        <p>The FM-1 sends the notes it plays over USB, to layer other synths and drum machines: <b>Setup</b>, hold
+          <kbd>K</kbd> and turn KNOB 3. <kbd>CH 1-4</kbd>: each track on its own channel (K 1, S 2, H 3, P 4) with its
+          note (C4 = 60 plus the step's pitch); <kbd>GM CH 10</kbd>: drum notes on channel 10 (36 kick, 38 snare,
+          42 hat, 39 P). Velocity follows the step's volume, the note's length its decay. Not while a grid is on the
+          USB port; the clock comes along as before.</p>
       </div>
     </div>
   </section>
@@ -415,7 +437,10 @@
     <p>This page, <a href="https://perplexon.github.io/playloop-fm/">perplexon.github.io/playloop-fm</a>, shows the FM-1's screen big, on an iPad, phone or computer, over the USB cable. On iPad and
       iPhone open it in the <b>MIDIWeb Browser</b> app; on a computer use Chrome or Edge. Plug in the FM-1, press
       <b>Connect</b> and allow MIDI with SysEx. The mirrored screen is a touchscreen: touch a cell to press its
-      key, slide up or down on a held punch-in to set its amount. In full screen the bar goes away; tap beside the picture to bring it back.</p>
+      key: a step, a punch-in, a pattern, a page on the page map, a piano key on the keyboard. On TRACKS a track's quarter
+      picks it and the small steps of the one picked set where it ends; on MIX the rail held is that track's mix; on the LFO
+      page a row picks it, a tab its track, ALL the tab shown again; on help a finger closes it. MIX's rows, SETUP and
+      SYNTH are knobs only. Slide up or down on a held punch-in to set its amount. In full screen the bar goes away; tap beside the picture to bring it back.</p>
     <p><b>Library:</b> in the bar, <b>LIBRARY</b> then <b>SAVE KIT</b> saves the kit of the pattern on screen (all 16 sounds and
       their tune, decay, tone and morph target) as a file on your computer or iPad. <b>LOAD KIT</b> puts a saved kit into
       the pattern on screen; its notes stay, and <kbd>UNDO</kbd> on the FM-1 brings back the kit it had. Share kit
@@ -764,7 +789,7 @@ if (typeof document !== "undefined") {
     // control boxes in the panel photo's pixels (as Felucca's panel diagram and the PlayLoop FM emulator)
     const P = { MASTER: [124, 117, 219, 237], SELECT: [299, 117, 394, 240], PRESETS: [114, 287, 217, 410], ALGORITHM: [286, 286, 394, 413],
       K1: [919, 113, 1019, 238], K2: [1108, 115, 1203, 238], K3: [1294, 112, 1389, 238], K4: [1477, 113, 1577, 236],
-      FX: [962, 319, 1037, 394], SCL: [1066, 318, 1141, 393], ENV: [1170, 318, 1245, 393], LFO: [1274, 318, 1349, 393], EDIT: [1378, 317, 1452, 392], GLO: [1482, 317, 1557, 392],
+      FX: [962, 319, 1037, 394], SEL: [1066, 318, 1141, 393], ENV: [1170, 318, 1245, 393], LFO: [1274, 318, 1349, 393], EDIT: [1378, 317, 1452, 392], GLO: [1482, 317, 1557, 392],
       HOME: [963, 421, 1038, 497], SAVE: [1068, 420, 1143, 496], ARP: [1172, 420, 1247, 496], SEQ: [1276, 420, 1351, 495], PLAY: [1380, 419, 1455, 495], REC: [1483, 419, 1559, 495],
       "OCT-": [154, 461, 241, 509], "OCT+": [284, 461, 371, 508], SCREEN: [480, 96, 856, 472] };
     const label = (s, cx, top, u, fill) => {
@@ -788,7 +813,7 @@ if (typeof document !== "undefined") {
       const s = n[0] === "K" && n.length === 2 ? "KNOB " + n[1] : n;
       g += label(s, cx, cy + r + 14, n === "ALGORITHM" ? 4 : 5, Y);
     }
-    for (const n of ["FX", "SCL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]) {
+    for (const n of ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]) {
       const [x0, y0, x1, y1] = P[n];
       g += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="${Y}"/>` +
         label(n, (x0 + x1) / 2, (y0 + y1) / 2 - 8.75, 3.5, K);
@@ -822,9 +847,15 @@ if (typeof document !== "undefined") {
   let mode = "auto", seenAt = 0, connectedAt = 0, slowTries = 0;   // auto: both fast hellos until one answers; cells, fast, slow
   const FM1 = /playloop|tapform|fm-?1|felucca|frasil|m-?vave|sloop|skiff|jiant|melodee|choral/i;
 
+  function paperBg() {                      // st.paper is 0xAABBGGRR
+    const c = st.paper, h = "#" + [c & 255, c >> 8 & 255, c >> 16 & 255].map((v) => v.toString(16).padStart(2, "0")).join("");
+    document.documentElement.style.setProperty("--bg", h);
+  }
+
   function status() {
     const live = lastRow > 0 && performance.now() - lastRow < 4000;   // nothing received yet: not live (page just opened)
     body.classList.toggle("live", live || rows > 0);
+    document.documentElement.classList.toggle("live", body.classList.contains("live"));
     if (!midi) return;
     // the firmware's own name once it answered (PLAYLOOP FM 2.0.2); the port's name can be an old one the computer
     // kept (macOS remembers what the FM-1 was called under another firmware, e.g. FRASIL FM-1)
@@ -834,9 +865,14 @@ if (typeof document !== "undefined") {
       setHint("No FM-1 found. Check the cable.\nMIDI outputs: " + ([...midi.outputs.values()].map((p) => p.name).join(", ") || "none"));
       running(false);
     } else if (!rows) {
+      const quiet = !inMsgs && connectedAt && performance.now() - connectedAt > 5000;
+      const ports = "\nIn: " + ([...midi.inputs.values()].map((p) => p.name).join(", ") || "none") +
+        "\nOut: " + ([...midi.outputs.values()].map((p) => p.name).join(", ") || "none");
       setStatus(dev + ": waiting for the picture (" + inMsgs + " received)");
-      setHint(inMsgs ? "Connected to " + dev + ". The picture is coming." :
-        "Connected to " + dev + ". Waiting for the FM-1.\nInputs: " + ([...midi.inputs.values()].map((p) => p.name).join(", ") || "none"));
+      setHint(inMsgs ? "Connected to " + dev + ". The picture is coming." : quiet ?
+        "No answer from the FM-1. Is PlayLoop FM running on it (not its update mode)? Does the app pass SysEx? " +
+        "Plug the cable straight in, no hub, and reconnect." + ports :
+        "Connected to " + dev + ". Waiting for the FM-1." + ports);
       running(true);
     } else if (kitNote && performance.now() - kitNoteAt < 6000) {
       setStatus(kitNote);
@@ -864,6 +900,7 @@ if (typeof document !== "undefined") {
       if (f) {
         if (mode !== "fast") { mode = "fast"; status(); }
         seenAt = performance.now(); lastRow = seenAt; rows++;
+        if (f === "colours") paperBg();                         // the page behind the picture takes the FM-1's paper colour
         if (f === "frame" || f === "colours") dirty = true;   // a whole picture: show it
         return;
       }
@@ -952,8 +989,12 @@ if (typeof document !== "undefined") {
     const allOut = [...midi.outputs.values()], allIn = [...midi.inputs.values()];
     outs = allOut.filter((p) => FM1.test(p.name));
     ins = allIn.filter((p) => FM1.test(p.name));
-    if (!outs.length && allOut.length === 1) outs = allOut;          // one device only: that one
-    if (!ins.length && allIn.length === 1) ins = allIn;
+    // no name we know (an iPad's MIDI app can name the FM-1's ports its own way, and list its network and
+    // Bluetooth sessions beside it): the hellos go to every device but those sessions, and every input is heard;
+    // only the FM-1's own messages are taken (they say who they are)
+    const OTHER = /network|session|bluetooth|iac|virtual|rtp/i;
+    if (!outs.length) outs = allOut.length === 1 ? allOut : allOut.filter((p) => !OTHER.test(p.name));
+    if (!ins.length) ins = allIn;
     for (const p of allIn) p.onmidimessage = ins.includes(p) ? (e) => { inMsgs++; feed(e.data); } : null;
     const names = outs.map((p) => p.id).join("|");
     if (names !== lastPortNames) {                                   // new device: everything again
@@ -1368,20 +1409,31 @@ if (typeof document !== "undefined") {
 
   const again = () => { if (midi) { wantAll = true; pickPorts(); } else connect(); };
   $("connect").onclick = again;
+  // full screen: the browser's own where it has one; where it has none or says no (the iPad's MIDI apps, which
+  // show the page in a view of their own), the page's: the bar goes away and the picture has the whole view
+  let pseudo = false;
+  const realFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const setPseudo = (on) => { pseudo = on; body.classList.toggle("pfull", on); if (on) scrollTo(0, 0); onFull(); };
   $("full").onclick = (e) => {
     e.stopPropagation();
     const d = document, el = d.documentElement;
-    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
-    else if (el.requestFullscreen || el.webkitRequestFullscreen) (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    if (pseudo) { setPseudo(false); return; }
+    if (realFull()) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) { setPseudo(true); return; }
+    let r;
+    try { r = req.call(el); } catch (x) { setPseudo(true); return; }
+    if (r && r.catch) r.catch(() => setPseudo(true));
+    setTimeout(() => { if (!realFull() && !pseudo) setPseudo(true); }, 400);   // (no word back at all)
   };
   // the bar stays; only in full screen it goes away (a tap beside the picture brings it back there)
-  const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const isFull = () => realFull() || pseudo;
   const onFull = () => body.classList.toggle("hide", isFull());
   document.addEventListener("fullscreenchange", onFull);
   document.addEventListener("webkitfullscreenchange", onFull);
   try { delete localStorage.soft; } catch (e) {}   // (the PIXEL switch is gone: always sharp)
   // full screen: a real tap beside the picture (the picture itself takes touch) brings the bar or sends it away
-  body.addEventListener("click", (e) => {
+  document.addEventListener("click", (e) => {
     if (!e.isTrusted || !isFull()) return;      // (not the kit file's download link, not outside full screen)
     if (body.classList.contains("live") && !e.target.closest("#bar") && (e.target !== cv || !touchOn)) body.classList.toggle("hide");
   });

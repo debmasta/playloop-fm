@@ -284,6 +284,8 @@ int store_song_encode(uint8_t *buf, int cap)
     for (i = 0; i < NLFOG; i++) put_lfo(&w, &S.lfo[LFO_N(i, 0)]);
     w8(&w, 'N');                                   /* 2.2: the other three of each group (older versions stop before) */
     for (i = 0; i < NLFOG; i++) for (n = 1; n < NLFOS; n++) put_lfo(&w, &S.lfo[LFO_N(i, n)]);
+    w8(&w, 'W');                                   /* 2.5.4: each pattern's punch-in lane length and clock */
+    for (n = 0; n < SLOTS; n++) { w8(&w, S.pat[n].fx_len); w8(&w, S.pat[n].fx_div); }
     w8(&w, 'B');                                   /* PlayLoop FM BT: bank B's knobs and lanes (others stop before) */
     for (k = NFXA; k < NFX; k++) w8(&w, (int)(S.fxamt[k] * 255.0f + 0.5f));
     for (n = 0; n < SLOTS; n++) if ((used >> n) & 1u) put_fx_b(&w, &S.pat[n]);
@@ -445,6 +447,14 @@ int store_song_decode(const uint8_t *buf, int len)
         if (!r.bad && r.at + 1 + NLFOG * (NLFOS - 1) * 4 <= len && buf[r.at] == 'N') {   /* 2.2: the others (else: off) */
             r.at++;
             for (i = 0; i < NLFOG; i++) for (n = 1; n < NLFOS; n++) get_lfo(&r, LFO_N(i, n));
+            if (!r.bad && r.at + 1 + SLOTS * 2 <= len && buf[r.at] == 'W') {   /* 2.5.4: lane lengths (else 16, 1/16) */
+                r.at++;
+                for (n = 0; n < SLOTS; n++) {
+                    int l = r8(&r), d = r8(&r);
+                    S.pat[n].fx_len = (uint8_t)(l > STEPS ? 0 : l);
+                    S.pat[n].fx_div = (uint8_t)(d & 3);
+                }
+            }
         }
         if (!r.bad && r.at + 1 + (NFX - NFXA) <= len && buf[r.at] == 'B') {   /* bank B (else: its defaults) */
             r.at++;
@@ -485,7 +495,10 @@ int store_user_encode(uint8_t *buf, int cap)
         wname(&w, USER[u].name);
         for (k = 0; k < ENG_NPARAM; k++) wf(&w, USER[u].p[k]);
     }
-    w8(&w, 'O'); w8(&w, (uint8_t)SET.sync_ofs);   /* PlayLoop FM BT: the SYNC OFFSET (others stop before) */
+    w8(&w, 'A'); w8(&w, SET.algo);                 /* 2.6: what ALGORITHM turns (older firmware stops before it) */
+    w8(&w, 'P'); w8(&w, SET.pat_now);              /* 2.5.4: patterns switch at once */
+    w8(&w, 'O'); w8(&w, SET.notes_out);            /* 2.5.4: notes out */
+    w8(&w, 'Y'); w8(&w, (uint8_t)SET.sync_ofs);   /* PlayLoop FM BT: the SYNC OFFSET (2.5.0 BT builds wrote it as 'O', first) */
     return w.bad ? -1 : w.n;
 }
 
@@ -529,8 +542,22 @@ int store_user_decode(const uint8_t *buf, int len)
         if (r.bad) break;
         user_used[u] = 1;
     }
+    SET.algo = FX_MORPH;
+    SET.pat_now = 0;
+    SET.notes_out = 0;
     SET.sync_ofs = 0;
-    if (!r.bad && r.at + 2 <= len && buf[r.at] == 'O') { r.at++; SET.sync_ofs = (int8_t)pl_clampi((int8_t)r8(&r), -125, 50); }
+    if (!r.bad && r.at + 2 <= len && buf[r.at] == 'O' && r.at + 2 == len) {   /* (a PlayLoop FM BT save before the merge with
+                                                     * 2.5.5: its SYNC OFFSET alone, tagged 'O'; 2.5.4's 'O' comes after 'A') */
+        r.at++; SET.sync_ofs = (int8_t)pl_clampi((int8_t)r8(&r), -125, 50);
+    }
+    while (!r.bad && r.at + 2 <= len) {             /* tagged bytes after the sounds (2.5.3 on) */
+        int tag = buf[r.at++], v = r8(&r);
+        if (tag == 'A') SET.algo = (uint8_t)(v % NFX);
+        else if (tag == 'P') SET.pat_now = (uint8_t)(v != 0);
+        else if (tag == 'O') SET.notes_out = (uint8_t)(v > 2 ? 0 : v);
+        else if (tag == 'Y') SET.sync_ofs = (int8_t)pl_clampi((int8_t)v, -125, 50);
+        else break;
+    }
     return r.bad ? -1 : 0;
 }
 

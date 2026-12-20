@@ -1,0 +1,35 @@
+# 2.5.4: the punch-in lane's own length and clock (PlayLoop FM BT: on the PATTERN page, KNOB 3 / KNOB 4). 4 steps of 1/4 = one bar: REC
+# records on its grid; then 8 steps of 1/2 = four bars, the playhead runs on past the bar line; the song keeps it
+wait 5000
+tap SEQ
+wait 300
+turn K4 2
+turn K3 -12
+wait 100
+tap FX
+wait 300
+lanepos
+tap PLAY
+wait 100
+tap REC
+down w9
+wait 700
+up w9
+tap REC
+wait 200
+lane
+tap SEQ
+wait 300
+turn K4 1
+turn K3 4
+wait 100
+tap PLAY
+wait 200
+tap PLAY
+wait 2550
+lanepos
+wait 1000
+lanepos
+tap PLAY
+wait 2600
+flash save /tmp/lane.bin

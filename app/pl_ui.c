@@ -22,6 +22,9 @@ const uint8_t BLACK_KEY[NBK] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 static pl_input_t prev;
 static uint32_t key_at[NKEYS], btn_at[NBTN];
 static uint8_t key_used[NKEYS], key_had[NKEYS], btn_used[NBTN];
+static uint8_t set_unsaved PL_POOL;                    /* a setting changed, not in flash yet */
+static float algo_v PL_POOL;                           /* ALGORITHM on an effect: 0 off, up to 1 (2.6) */
+float ui_algo_v(void) { return algo_v; }
 static void kit_ask_all(int src);
 static void keys_octave(int d);
 static uint8_t scl_was PL_POOL;                          /* SCL went down on PITCH already */
@@ -82,7 +85,7 @@ const char *page_button(int p, int *twice)
     *twice = 0;
     switch (p) {
     case PG_STEP: *twice = 2; return "HOME";
-    case PG_PITCH: return "SCL";
+    case PG_PITCH: return "SEL";
     case PG_GROOVE: *twice = 2; return "LFO";
     case PG_LFO: *twice = 2; return "LFO";
     case PG_TRACK: *twice = 2; return "HOME";
@@ -243,7 +246,11 @@ static void edit_steps(int knob, int d)
         switch (U.page) {
         case PG_PITCH:
             if (knob == 0) st->pit = (int8_t)pl_clampi(st->pit + d, PIT_LO, PIT_HI);
-            else if (knob == 1) st->pit = (int8_t)pl_clampi(st->pit + d * 12, PIT_LO, PIT_HI);
+            else if (knob == 1) {                    /* an octave, only while the note stays whole (2.5.3, #8:
+                                                      * clamped at the top, C turned into D# and stayed) */
+                int c = d > 0 ? d : -d, o = d > 0 ? 12 : -12;
+                while (c-- > 0 && st->pit + o >= PIT_LO && st->pit + o <= PIT_HI) st->pit = (int8_t)(st->pit + o);
+            }
             else if (knob == 2) st->bnd = (int8_t)pl_clampi(st->bnd + d, -8, 8);
             else st->bln = (int8_t)pl_clampi(st->bln + d, 1, 12);
             break;
@@ -278,6 +285,9 @@ static void edit_steps(int knob, int d)
 /* ------------------------------------------------------------ the knobs */
 
 static int snd_cur(void) { return CH[Q.cur].last.snd & 3; }
+
+/* one click of KNOB 4 on an effect: a 24th of the way; PITCH a semitone (2.5.3, #7: it went in whole tones) */
+static float fx_click(int k) { return k == FX_PITCH ? 1.0f / (FXDEF[k].hi - FXDEF[k].lo) : 1.0f / 24.0f; }
 
 static int fx_any_live(void) { int i; for (i = 0; i < NFX; i++) if (Q.fx_live[i]) return 1; return 0; }
 
@@ -327,8 +337,14 @@ static void bt_knob(int k, int d)
 
 static void knob(int k, int d)
 {
+    if (k == 3 && U.overlay == OV_TEMPO && !fx_any_live()) {   /* the tempo card open: KNOB 4 is swing (2.5.4, #13) */
+        S.swing = (uint8_t)pl_clampi((S.swing < 50 ? 50 : S.swing) + d, 50, 75);
+        U.overlay_until = now_ms + 1400u;
+        ui_mark_dirty();
+        return;
+    }
     if (k == 3 && fx_any_live() && Q.focus_fx >= 0) {   /* an effect held: KNOB 4 is its amount, on every page */
-        fx_bend(Q.focus_fx, (float)d / 24.0f);
+        fx_bend(Q.focus_fx, (float)d * fx_click(Q.focus_fx));
         ui_mark_dirty();
         return;
     }
@@ -381,7 +397,8 @@ static void knob(int k, int d)
         break;
     case PG_FX:                                       /* KNOB 1 picks an effect, KNOB 4 sets its amount */
         if (Q.focus_fx < 0 || Q.focus_fx / 16 != U.fxb) Q.focus_fx = (Q.focus_fx < 0 ? 0 : FXA(Q.focus_fx)) + 16 * U.fxb;
-        if (k == 0) {                                 /* (across both banks: the page follows) */
+        if (k == 0 && !fx_any_live()) {               /* (across both banks: the page follows; an effect held keeps
+                                                       * KNOB 1 off it, 2.5.3 #7) */
             Q.focus_fx = (Q.focus_fx + d % NFX + NFX) % NFX;
             U.fx_row = FXA(Q.focus_fx) / 4;
             if (U.fxb != Q.focus_fx / 16) { U.fxb = Q.focus_fx / 16; U.full_redraw = 1; }
@@ -422,7 +439,7 @@ static void knob(int k, int d)
             mix_send();
             ui_mark_dirty();
         }
-        else if (k == 3) { fx_bend(Q.focus_fx, (float)d / 24.0f); ui_mark_dirty(); }
+        else if (k == 3) { fx_bend(Q.focus_fx, (float)d * fx_click(Q.focus_fx)); ui_mark_dirty(); }
         break;
     case PG_LFO: {                                   /* the LFO picked (all tracks, or K S H P): target, shape, rate, depth */
         lfo_t *l = &S.lfo[ui_lfo_sel()];
@@ -430,7 +447,7 @@ static void knob(int k, int d)
         k = k == 0 ? 2 : k == 1 ? 0 : k == 2 ? 1 : 3;  /* (2.0.2: the target first) */
         if (h >= 0) key_used[BLACK_KEY[BK_K + h]] = 1;
         if (k == 0) l->shape = (uint8_t)pl_clampi(l->shape + d, 0, NLSHAPE - 1);
-        else if (k == 1) l->rate = (uint8_t)pl_clampi(l->rate + d, 0, NLRATE - 1);
+        else if (k == 1) l->rate = (uint8_t)pl_clampi(l->rate + d, l->shape == LS_HIT ? 4 : 0, NLRATE - 1);   /* (per hit: each, 2nd, 3rd, 4th) */
         else if (k == 2) {                           /* (a track's own: only what one track can do) */
             int n = ui_lfo_sel(), t = l->tgt, st = d > 0 ? 1 : -1, c = d > 0 ? d : -d;
             while (c-- > 0) {
@@ -471,6 +488,15 @@ static void knob(int k, int d)
     }
     case PG_PATTERN:
         if (k == 0) { S.bpm = (uint8_t)pl_clampi(S.bpm + d, 40, 240); ui_mark_dirty(); }
+        else if (k == 1) { SET.pat_now = d > 0; set_unsaved = 1; U.full_redraw = 1; }   /* at the bar / at once (2.5.4) */
+        else {                                        /* the pattern's punch-in lane: length, clock (2.5.4) */
+            pattern_t *pt = &S.pat[Q.cur_slot];
+            if (k == 2) pt->fx_len = (uint8_t)pl_clampi((pt->fx_len ? pt->fx_len : STEPS) + d, 1, STEPS);
+            else pt->fx_div = (uint8_t)pl_clampi(pt->fx_div + d, 0, 3);
+            if (pt->fx_len == STEPS) pt->fx_len = 0;
+            ui_mark_dirty();
+            U.full_redraw = 1;
+        }
         break;
     case PG_SONG:
         if (k == 0 || k == 1) {
@@ -489,12 +515,17 @@ static void knob(int k, int d)
             plat_set_palette(SET.palette, SET.invert);
         }
         else if (k == 1) { SET.usb_only = (uint8_t)pl_clampi(SET.usb_only + d, 0, 4); plat_set_usb_only(SET.usb_only > 3 ? 3 : SET.usb_only); }
+        else if (k == 2 && tracks_held() >= 0) {    /* a track key held: KNOB 3 the notes out (2.5.4) */
+            SET.notes_out = (uint8_t)pl_clampi(SET.notes_out + d, 0, 2);
+            key_used[BLACK_KEY[BK_K + tracks_held()]] = 1;
+        }
         else if (k == 2) { SET.leds = (uint8_t)pl_clampi(SET.leds + d, 0, 2); plat_set_leds_level(SET.leds); }
         else if (tracks_held() >= 0) {   /* a track key held: KNOB 4 the notes in channel */
             SET.notes_ch = (uint8_t)pl_clampi(SET.notes_ch + d, 0, 16);
             key_used[BLACK_KEY[BK_K + tracks_held()]] = 1;
         }
         else { SET.sync = SYNC_ORDER[pl_clampi(sync_pos(SET.sync) + d, 0, plat_bt_avail() ? 4 : 2)]; sync_apply(); }
+        set_unsaved = 1;
         U.full_redraw = 1;
         break;
     default:
@@ -711,6 +742,18 @@ static void clear_action(void)                    /* CLEAR held: what it clears 
             toast(msg);
         }
         break;
+    case PG_LFO: {                                    /* the tab's four LFOs back to off (2.5.3, #10) */
+        static const char *const GN[NLFOG] = {"all", "K", "S", "H", "P"};
+        int g = ui_lfo_grp(), n;
+        undo_touch(U_LFO, 0, 0);
+        for (n = 0; n < NLFOS; n++) {
+            lfo_t *l = &S.lfo[LFO_N(g, n)];
+            l->shape = LS_SINE; l->rate = 4; l->tgt = LT_OFF; l->dep = 50;
+        }
+        g_fmt(msg, sizeof msg, "LFOs %s cleared", GN[g]);
+        toast(msg);
+        break;
+    }
     case PG_SOUND: case PG_SYNTH:
         undo_touch(U_SOUND, Q.cur, snd_cur());
         KIT(Q.cur, snd_cur()) = lab_factory(lab_first(Q.cur) + snd_cur());
@@ -762,7 +805,7 @@ static void pattern_pick(int w)
     if (was) { S.song_on = 0; Q.run_from = 0; ui_mark_dirty(); }
     if (Q.playing) {
         Q.queued = w != Q.cur_slot ? w : -1;
-        if (Q.queued >= 0) g_fmt(msg, sizeof msg, was ? "song off, next %02d" : "next up: %02d", w + 1);
+        if (Q.queued >= 0) g_fmt(msg, sizeof msg, was ? "song off, next %02d" : SET.pat_now ? "now: %02d" : "next up: %02d", w + 1);
         else pl_strncpy(msg, was ? "song off" : "", sizeof msg);
     } else {
         seq_enter_slot(w, Q.cur_slot);               /* an empty pattern takes the kit in use */
@@ -843,7 +886,7 @@ void ui_grid_amount(int on, float level)
 {
     static float home;
     static int held = -1;
-    if (on) {
+    if (on > 0) {
         int fx = Q.focus_fx;
         if (held < 0) {                               /* needs a punch-in held: it is what the slider bends */
             if (fx < 0 || fx >= NFX || !Q.fx_live[fx]) return;
@@ -852,7 +895,8 @@ void ui_grid_amount(int on, float level)
         }
         S.fxamt[held] = pl_clampf(level, 0.0f, 1.0f);
     } else if (held >= 0) {
-        S.fxamt[held] = home;                         /* let go: the crank is where it was */
+        if (on < 0) S.fxamt[held] = home;             /* a pressure pad let go: back where it was (its last touch is
+                                                       * light); the Launchpad's slider stays, as KNOB 4 (2.5.4) */
         held = -1;
     }
     ui_mark_dirty();
@@ -1583,8 +1627,11 @@ static void button_up(int b, uint32_t held)
     if (b == B_ENV && U.page == PG_SOUND && !btn_used[B_ENV]) dice();
     if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b] && ui_keys()) keys_octave(b == B_OCTUP ? 1 : -1);
     else if ((b == B_OCTDN || b == B_OCTUP) && !btn_used[b]) {
-        int p = U.page + (b == B_OCTUP ? 1 : -1);
-        go_page((p + NPAGES) % NPAGES);
+        /* (2.5.4, #13: in the page map's order, it went by the internal list: LFO last, LIB before SETUP) */
+        int i, at = 0, dir = b == B_OCTUP ? 1 : -1;
+        for (i = 0; i < 16; i++) if (NAV_SLOT[i] == U.page) at = i;
+        do at = (at + dir + 16) % 16; while (NAV_SLOT[at] < 0);
+        go_page(NAV_SLOT[at]);
     }
 }
 
@@ -1799,18 +1846,38 @@ void ui_frame(const pl_input_t *in)
         U.overlay_until = now_ms + 1400u;
         ui_mark_dirty();
     }
-    if (in->enc[E_ALGO]) {                            /* a track pad held: that track's own morph, else the song's */
+    if (in->enc[E_ALGO]) {                            /* FX held: what it turns (2.5.5); a track pad held: that track's
+                                                       * own morph; else the morph or the effect it is on */
         int t, ht = -1, d = in->enc[E_ALGO];
         float st = (float)(d > 1 || d < -1 ? d * 3 : d) / 100.0f;   /* 1 % a click, quicker turned fast */
         for (t = 0; t < NTRK && ht < 0; t++) if (in->keys & (1u << BLACK_KEY[t])) ht = t;
-        if (ht >= 0) {
+        if (ui_fx_held()) {                              /* FX held: what ALGORITHM turns, the effects in a ring */
+            SET.algo = (uint8_t)((SET.algo + NFX * 4 + d) % NFX);
+            algo_v = 0.0f;                             /* (the one it had goes off) */
+            btn_used[B_FX] = 1;                          /* (letting go is no tap: no FX page) */
+            set_unsaved = 1;
+            U.overlay = OV_PICK;
+            U.overlay_until = now_ms + 1400u;
+        } else if (ht >= 0) {
             S.tmorph[ht] = pl_clampf(S.tmorph[ht] + st, 0.0f, 1.0f);
             key_used[BLACK_KEY[ht]] = 1;
-        } else S.morph = pl_clampf(S.morph + st, 0.0f, 1.0f);
-        U.morph_trk = ht;
-        U.overlay = OV_MORPH;
-        U.overlay_until = now_ms + 1400u;
-        ui_mark_dirty();
+            U.morph_trk = ht;
+            U.overlay = OV_MORPH;
+            U.overlay_until = now_ms + 1400u;
+            ui_mark_dirty();
+        } else if (SET.algo % NFX == FX_MORPH) {         /* the song's morph, as always */
+            S.morph = pl_clampf(S.morph + st, 0.0f, 1.0f);
+            U.morph_trk = -1;
+            U.overlay = OV_MORPH;
+            U.overlay_until = now_ms + 1400u;
+            ui_mark_dirty();
+        } else {                                         /* an effect: left off, then on and deeper */
+            algo_v = pl_clampf(algo_v + (float)d / 24.0f, 0.0f, 1.0f);
+            U.morph_trk = -1;
+            U.overlay = OV_MORPH;
+            U.overlay_until = now_ms + 1400u;
+        }
+        U.full_redraw = 1;
     }
     if (in->enc[E_PRESETS]) {
         int d = in->enc[E_PRESETS] > 0 ? 1 : -1, n = in->enc[E_PRESETS] > 0 ? in->enc[E_PRESETS] : -in->enc[E_PRESETS];
@@ -1850,8 +1917,13 @@ rest:
         Q.live_bits = held | Q.fx_tap | Q.fx_tap_out;
     }
     if (Q.focus_fx >= 0 && !Q.fx_live[Q.focus_fx] && U.page != PG_FX) Q.focus_fx = -1;
-    Q.rec_arm = rec && Q.playing && (Q.live_bits || Q.erasing);
-    if (Q.rec_arm && Q.live_bits) ui_mark_dirty();
+    {   /* ALGORITHM on an effect: on above its left end (a hand on the effect wins, the engine sees to that) */
+        int ak = SET.algo % NFX;
+        algo_k = (ak != FX_MORPH && algo_v > 0.0f) ? ak : -1;
+        if (algo_k >= 0) { algo_a = fx_algo_amount(ak, algo_v); if (!Q.fx_live[ak]) Q.fx_use[ak] = algo_a; }
+    }
+    Q.rec_arm = rec && Q.playing && (Q.live_bits || Q.erasing || algo_k >= 0);
+    if (Q.rec_arm && (Q.live_bits || algo_k >= 0)) ui_mark_dirty();
     seq_apply_fx();
     seq_schedule(0);
     undo_tick();
@@ -1859,6 +1931,8 @@ rest:
     /* autosave, 4 s after the last change. Stopped: at once. Playing: in the background, one flash page
      * a frame and no erase (the audio keeps running); it needs sectors erased ahead, which happens while
      * stopped and idle (store_prep_step). Without them it waits for the stop, as before */
+    /* the settings (SETUP, ALGORITHM's effect): saved once stopped and left alone for 2 s (an erase clicks) */
+    if (set_unsaved && !Q.playing && !U.bg && now_ms - U.last_input >= 2000u) { set_unsaved = 0; plat_save_user(); }
     if (U.bg) {
         int r = store_bg_step();
         if (r <= 0) { U.bg = 0; if (r < 0) U.dirty = 1; }
@@ -1915,7 +1989,9 @@ void ui_leds(void)
         int on = ((now / 6615u) & 1u) != 0;
         pl_leds[B_REC] = on ? LED_ON : LED_OFF;
     }
-    pl_leds[B_FX] = Q.live_bits ? LED_ON : (Q.shown_bits ? LED_BREATH : back);
+    /* FX: lit on its page and while an effect is held; breathing where the lane plays one; else the backlight
+     * (before 2.5.3 this went over the page light: on the FX page reached by OCT or HOME it stayed dark) */
+    pl_leds[B_FX] = (Q.live_bits || U.page == PG_FX) ? LED_ON : (Q.shown_bits ? LED_BREATH : back);
 
     /* white keys */
     for (w = 0; w < 16; w++) {
