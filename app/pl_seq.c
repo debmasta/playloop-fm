@@ -284,6 +284,10 @@ void seq_clock_in(uint8_t st, uint32_t at)
 }
 
 /* the time of the step after this one: on the outside clock's line while it comes */
+#ifdef PL_LINK
+/* the SYNC OFFSET on Link (PlayLoop FM LINK): each step this many samples after its sixteenth (< 0: before it) */
+static int32_t lk_ofs(void) { return (int32_t)((float)SET.sync_ofs * 0.002f * eng_sr()); }
+#endif
 static uint32_t ext_step_time(uint32_t prev, float plain)
 {
     float want, d;
@@ -291,6 +295,7 @@ static uint32_t ext_step_time(uint32_t prev, float plain)
     if (SYNC_IS_LINK(SET.sync)) {        /* Link: the step's sixteenth on the session's timeline (tick_count: the step to come) */
         uint32_t at;
         if (!plat_lk_step_at(Q.tick_count, &at)) return 0u;
+        at += (uint32_t)lk_ofs();
         d = pl_clampf((float)(int32_t)(at - prev), plain * 0.5f, plain * 1.5f);   /* (a jump: caught up over steps) */
         return pl_f2u(d < 1.0f ? 1.0f : d);
     }
@@ -731,9 +736,9 @@ static uint8_t lk_play_seen, lk_bpm_sent;
 static int link_start(int now)
 {
     uint32_t at;
-    if (!plat_lk_bar_at(now, &at)) return 0;
+    if (!plat_lk_bar_at(now, SET.sync_ofs < 0 ? -2 * SET.sync_ofs : 0, &at)) return 0;   /* (early: its bar further ahead) */
     start_here();
-    Q.next_sample = at;
+    Q.next_sample = at + (uint32_t)lk_ofs();
     return 1;
 }
 static void link_poll(void)

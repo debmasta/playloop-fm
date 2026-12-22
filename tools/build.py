@@ -254,7 +254,7 @@ def build_app():
     if BTA:                         # (the radio's drivers and the stack: header-only, in the platform unit)
         flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"] + (["-DPLAYLOOP_TEL=1"] if TEL else []) + (["-DFELUCCA_UAC_TONE=1"] if os.environ.get("PLAYLOOP_TONE") == "1" else [])
     if LINK:                        # the app's Link-build trims (PL_LINK) and the radio's units (firmware/radio)
-        flags += ["-DPL_LINK=1"]
+        flags += ["-DPL_LINK=1"] + (["-DPLAYLOOP_TEL=1"] if TEL else [])
     radio = []
     if LINK:                        # (the radio's include paths for the platform unit only: the app stays portable)
         gen = OUT / "gen"
@@ -278,8 +278,9 @@ def build_app():
         f = [("-O2" if x == "-Os" else x) for x in flags] if u in FAST_UNITS else flags
         units.append(("cc", *f, "-c", APP / u, "-o", OUT / (u[:-2] + ".o")))
         objs.append(OUT / (u[:-2] + ".o"))
-    if BTA:                         # the update's BLE: a unit of its own, first in the flash (app_bta.ld _upd_lo .. _upd_hi)
-        units.append(("cc", *flags, "-c", FW / "playloop" / "upd_ble.c", "-o", OUT / "upd_ble.o"))
+    if BTA or LINK:                 # the update's BLE: a unit of its own, first in the flash (app_bta.ld _upd_lo .. _upd_hi)
+        own = ["-Ifirmware/playloop/bta", "-DPLAYLOOP_LINK=1"] if LINK else []
+        units.append(("cc", *flags, *own, "-c", FW / "playloop" / "upd_ble.c", "-o", OUT / "upd_ble.o"))
         objs.append(OUT / "upd_ble.o")
     tc_all(*units)
     elf = OUT / "playloop.elf"
@@ -294,7 +295,7 @@ def build_app():
     for sect in ("text.bin", "upd_text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
     *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
-                               *([("common/bin/objcopy", "-O", "binary", "-j", ".upd_text", elf, OUT / "upd_text.bin")] if BTA else []),
+                               *([("common/bin/objcopy", "-O", "binary", "-j", ".upd_text", elf, OUT / "upd_text.bin")] if BTA or LINK else []),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
                                ("common/bin/objdump", "-t", elf),
@@ -305,7 +306,7 @@ def build_app():
     def symv(name):
         return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
     img = bytearray((OUT / "text.bin").read_bytes())
-    if BTA:                         # the entry and the update's unit first (.upd_text), then .text from _text_lo
+    if BTA or LINK:                 # the entry and the update's unit first (.upd_text), then .text from _text_lo
         upd = (OUT / "upd_text.bin").read_bytes()
         gap = symv("_text_lo") - APP_XIP - len(upd)
         if gap < 0:
@@ -450,7 +451,7 @@ def check(img, syms, dis, rt):
                  f"RAM code {rt_len} B of {region['RAMTEXT'][1]}")
     ram_min, pool_min = (64, 256) if BTA else (1024 if AIRTEST else 4096, 4096 if LINK else 8192)   # (--bta: the radio's stack takes the
                                     # margins; the air test's bigger packets; the Link build is full)
-    if BTA:
+    if BTA or LINK:
         notes.append(f"bt: {symv_in(syms, '_bt_hi') - symv_in(syms, '_bt_lo')} B behind the RAM code, "
                      f"{symv_in(syms, '_bt2_hi') - symv_in(syms, '_bt2_lo')} B behind .noinit")
     if ram_len - bss < ram_min:
@@ -509,8 +510,8 @@ def main():
     name = "playloop-diag.fwsc" if a.diag else "playloop.fwsc"
     pkg_dir = OUT
     BTA = a.bta
-    TEL = a.tel and BTA
-    if BTA and BLE:
+    TEL = a.tel and (BTA or LINK)
+    if BTA and (BLE or LINK):
         raise SystemExit("--bta and --ble: one radio, one of them")
     if BTA:
         tone = "-tone" if os.environ.get("PLAYLOOP_TONE") == "1" else ""
@@ -524,8 +525,8 @@ def main():
         OUT = SRC / "build" / "bt"  # its own objects: the plain build's stay as they are
         LDR = OUT / "loader"
     if LINK:
-        name = name.replace("playloop", "playloop-link-airtest" if AIRTEST else "playloop-link")
-        OUT = SRC / "build" / ("link-air" if AIRTEST else "link")
+        name = name.replace("playloop", ("playloop-link-airtest" if AIRTEST else "playloop-link") + ("-tel" if TEL else ""))
+        OUT = SRC / "build" / (("link-air" if AIRTEST else "link") + ("-tel" if TEL else ""))
         LDR = OUT / "loader"
     if a.release:
         if not re.fullmatch(r"\d+\.\d+(\.\d+)?(-[A-Za-z0-9]+)?", a.release):

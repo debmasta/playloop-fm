@@ -1039,7 +1039,17 @@ const char *plat_version(void) { return "PLAYLOOP FM " PL_VERSION; }
 #include "fm1_ble.c"
 #elif PLAYLOOP_LINK
 #include "fm1_radio.c"
+#define UPD_NAME "PLAYLOOP"                  /* the update from a phone over Bluetooth LE, a boot of its own (no Wi-Fi) */
+#define UPD_GFX_RESET() g_noclip()
+static uint8_t *upd_mem(int i, uint32_t *n) { return i < 6 ? pl_upd_mem(i, n) : 0; }
+#include "fm1_upd.c"
+#endif
+#if PLAYLOOP_BTA || PLAYLOOP_LINK
+int plat_upd_avail(void) { return 1; }
 #else
+int plat_upd_avail(void) { return 0; }
+#endif
+#if !PLAYLOOP_BLE
 #if PLAYLOOP_BTA
 #include "fm1_bta.c"                         /* Bluetooth audio out (headphones): the radio is its own */
 #else
@@ -1050,17 +1060,21 @@ void plat_bta_scan(void) {}
 int plat_bta_rows(void) { return 0; }
 int plat_bta_row(int r, char *name) { (void)r; name[0] = 0; return 0; }
 int plat_bta_connect(int r) { (void)r; return -1; }
+#if !PLAYLOOP_LINK
 void plat_upd_enter(void) {}
+#endif
 void plat_bta_hangup(void) {}
 int plat_bta_forget(int r) { (void)r; return -1; }
 int plat_bta_state(void) { return 0; }
 const char *plat_bta_status(void) { return ""; }
 const char *plat_bta_rev(void) { return ""; }
 #endif
+#if !PLAYLOOP_LINK
 int plat_bt_avail(void) { return 0; }        /* (the plain build: no Bluetooth) */
 void plat_bt_enable(int on) { (void)on; }
 int plat_bt_state(void) { return 0; }
 const char *plat_bt_peer(void) { return ""; }
+#endif
 #endif
 void plat_midi_rt(uint8_t st)
 {
@@ -1289,7 +1303,7 @@ void fm1_cstart(void)
     fm1_irq_init();
     for (d = _bss_start; d < _bss_end; d++) *d = 0;
     for (d = _pool_start; d < _pool_end; d++) *d = 0;
-#if PLAYLOOP_BLE || PLAYLOOP_BTA
+#if PLAYLOOP_BLE || PLAYLOOP_BTA || PLAYLOOP_LINK
     for (d = _bt_lo; d < _bt_hi; d++) *d = 0;    /* the Bluetooth memory outside RAM and pool (app_ble.ld, app_bta.ld) */
     for (d = _bt2_lo; d < _bt2_hi; d++) *d = 0;
 #endif
@@ -1297,7 +1311,7 @@ void fm1_cstart(void)
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++) *d = *s;   /* the flash driver, run from RAM */
     fm1_mailbox_clear();
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
-#if PLAYLOOP_BTA
+#if PLAYLOOP_BTA || PLAYLOOP_LINK
     if (upd_flag == UPD_MAGIC) {                 /* the Bluetooth page asked for the update over BLE */
         upd_flag = 0;
         upd_main();

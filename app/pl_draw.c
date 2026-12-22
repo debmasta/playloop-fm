@@ -547,6 +547,12 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
                                                "REFUSED", "NO DEV", "FAILED", "READY"};
             char nm[18];
             int st = plat_bta_state(), n = plat_bta_rows(), kind = plat_bta_row(U.bt_sel, nm);
+            if (!plat_bta_avail()) {                   /* (the Link build: the phone's update alone) */
+                slot_label(&k[0], "-"); slot_label(&k[1], "Update"); pl_strncpy(k[1].value, "LEFT X2", 20);
+                slot_label(&k[2], "-"); slot_label(&k[3], "-");
+                pl_strncpy(cap, plat_version(), (size_t)capn);
+                break;
+            }
             slot_label(&k[0], "Bluetooth"); pl_strncpy(k[0].value, plat_bta_on() ? "ON" : "OFF", 20);
             k[0].frac = plat_bta_on() ? 1.0f : 0.0f;
             slot_label(&k[1], "Scan"); pl_strncpy(k[1].value, st == 1 ? "..." : "TURN", 20);
@@ -2285,9 +2291,10 @@ static void draw_band_content(int kind, int y)
             }
         } else if (U.page == PG_SETUP) {               /* SETUP at rest: who made it */
             if (U.btv) {                               /* Bluetooth: its state, what K4 does */
-                g_fmt(b, sizeof b, "Bluetooth: %s", plat_bta_status());
+                if (plat_bta_avail()) g_fmt(b, sizeof b, "Bluetooth: %s", plat_bta_status());
+                else pl_strncpy(b, "Another firmware by phone", sizeof b);
                 g_text(b, BAND_X, y + 2, C_INK);
-                g_text("K4 > connect, < drop", BAND_X, y + 18, C_INK);
+                g_text(plat_bta_avail() ? "K4 > connect, < drop" : "K2 left twice", BAND_X, y + 18, C_INK);
             } else if (SET.usb_only >= 3) {                   /* GRID: what the port sees, all the time */
                 g_fmt(b, sizeof b, "%s: %s", plat_grid_model() == 4 ? "Grid" : "Launchpad", plat_grid_detail());
                 g_text(b, BAND_X, y + 2, C_INK);
@@ -2370,6 +2377,7 @@ void ui_draw(void)
 #endif
     static const char *const SETUP_INFO[4] = {"Screen colours", "Stems, grid or drum pads", "Key lights", SYNC_INFO};
     static const char *const MIDI_INFO[4] = {"Drum pads play K S H P", "Each hit over USB", "Remote control", ""};
+    static const char *const FLY_INFO[4] = {"", "Left x2: phone update", "", ""};
     static const char *const BT_INFO[4] = {"Headphones, speakers", "Right: scan  Left x2: phone update", "* remembered", ""};
     char t[24];
     g_noclip();
@@ -2400,7 +2408,7 @@ void ui_draw(void)
         draw_knob_rows(tracks_held() >= 0 ? TRK_INFO : mix_info, 1);
         break;
     }
-    case PG_SETUP: draw_knob_rows(U.btv ? BT_INFO : SETUP_INFO, 0); break;
+    case PG_SETUP: draw_knob_rows(U.btv ? plat_bta_avail() ? BT_INFO : FLY_INFO : SETUP_INFO, 0); break;
     case PG_MIDI: draw_knob_rows(MIDI_INFO, 0); break;
     case PG_LFO: draw_lfo(); break;
     case PG_SYNTH: draw_synth(); break;

@@ -272,25 +272,27 @@ static void fm1_ble_bb_init(uint32_t base, uint32_t size)
 /* The interrupt entries (as fm1_isr.S), here so a build without BLE carries none of it. The C bodies are the
  * driver's (src/ble/ble_hw_wl82.c). */
 #if !defined(FM1_BLE_NO_ISR) || !FM1_BLE_NO_ISR    /* (a firmware whose BLE driver is in another unit: that unit's) */
+#define FM1_BLE_STR1(x) #x                          /* (a name renamed by a macro: the entry's too, upd_ble.c) */
+#define FM1_BLE_STR(x) FM1_BLE_STR1(x)
 void ble_wl82_event_irq(void);
 void ble_wl82_rx_irq(void);
 __asm__(".section .text.isr_ble_event,\"ax\",@progbits\n"
-        "\t.globl isr_ble_event\n"
-        "isr_ble_event:\n"
+        "\t.globl " FM1_BLE_STR(isr_ble_event) "\n"
+        FM1_BLE_STR(isr_ble_event) ":\n"
         "\t[--sp] = {psr, rets, reti}\n"
         "\t[--sp] = {r3-r0}\n"
-        "\tcall ble_wl82_event_irq\n"
+        "\tcall " FM1_BLE_STR(ble_wl82_event_irq) "\n"
         "\t{r3-r0} = [sp++]\n"
         "\t{psr, rets, reti} = [sp++]\n"
         "\tcsync\n"
         "\trti\n"
         "\t.previous\n");
 __asm__(".section .text.isr_ble_rx,\"ax\",@progbits\n"
-        "\t.globl isr_ble_rx\n"
-        "isr_ble_rx:\n"
+        "\t.globl " FM1_BLE_STR(isr_ble_rx) "\n"
+        FM1_BLE_STR(isr_ble_rx) ":\n"
         "\t[--sp] = {psr, rets, reti}\n"
         "\t[--sp] = {r3-r0}\n"
-        "\tcall ble_wl82_rx_irq\n"
+        "\tcall " FM1_BLE_STR(ble_wl82_rx_irq) "\n"
         "\t{r3-r0} = [sp++]\n"
         "\t{psr, rets, reti} = [sp++]\n"
         "\tcsync\n"

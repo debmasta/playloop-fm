@@ -92,6 +92,19 @@ static void upd_main(void)
         if (!hw.mem[i]) break;
         hw.len[i] = n;
     }
+#if PLAYLOOP_LINK                              /* (no Bluetooth of its own kept: from the flash's ID, the same each time) */
+    a[5] = 0;
+    if (flash_ok) {
+        uint32_t f = irq_save();
+        FL_FAR(fl_uid_ram)(flash_uid);
+        irq_restore(f);
+        for (i = 0; i < 6u; i++) a[i] = (uint8_t)(flash_uid[i] ^ flash_uid[i + 6u] ^ (i < 4u ? flash_uid[i + 12u] : 0u));
+        a[5] |= 0xC0u;                         /* a random static address */
+    } else {
+        a[0] = 0x4E; a[1] = 0x55; a[2] = 0x41; a[3] = 0x47; a[4] = 0x45; a[5] = 0xC1;
+    }
+    upd_ble_start(&hw, a, 0);                  /* (the SDK board's calibration, as Bluetooth audio's) */
+#else
     if (flash_ok) gb_load();                   /* our BR/EDR address: the LE one is made from it, the same each time */
     if (bta.own_set) {
         for (i = 0; i < 6u; i++) a[i] = bta.own[i];
@@ -104,6 +117,7 @@ static void upd_main(void)
         (void)gb_trims(&t);                    /* (our calibration, as Bluetooth audio's) */
         upd_ble_start(&hw, a, &t);
     }
+#endif
     fm1_guard_lock_top();
     fm1_irq_enable_all();
     upd_ble_irqs(1);

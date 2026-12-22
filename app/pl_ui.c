@@ -48,7 +48,7 @@ static uint32_t undo_at;
 static const char *const PAGE_NAMES[NPAGES] = {
     "STEP", "TRACKS", "PITCH", "GROOVE", "SOUND", "SYNTH", "RANDOM", "PUNCH-IN", "MIX", "PATTERNS", "SONG",
     "LIBRARY", "SETUP", "LFO", "MIDI"};
-const char *page_name(int p) { return p == PG_FX && U.fxb ? "PUNCH-IN B" : p == PG_SETUP && U.btv ? "BLUETOOTH" : PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
+const char *page_name(int p) { return p == PG_FX && U.fxb ? "PUNCH-IN B" : p == PG_SETUP && U.btv ? plat_bta_avail() ? "BLUETOOTH" : "FLY SWITCH" : PAGE_NAMES[pl_clampi(p, 0, NPAGES - 1)]; }
 int ui_playing(void) { return Q.playing; }
 
 /* the page map, as on the Playdate: rows of step pages, sound pages, the mix and setup, the arrangement */
@@ -114,7 +114,7 @@ const char *page_again(int p)
     case PG_SYNTH: return "EDIT again: next row";
     case PG_RANDOM: return "ARP again: roll";
     case PG_MIX: return "GLO again: Setup";
-    case PG_SETUP: return plat_bta_avail() && !U.btv ? "GLO again: Bluetooth" : "GLO again: MIDI";
+    case PG_SETUP: return plat_upd_avail() && !U.btv ? plat_bta_avail() ? "GLO again: Bluetooth" : "GLO again: Fly Switch" : "GLO again: MIDI";
     case PG_MIDI: return "GLO again: Mix";
     case PG_PATTERN: return "SEQ again: Song";
     case PG_SONG: return "SEQ again: Patterns, hold: fill";
@@ -313,6 +313,7 @@ static void bt_knob(int k, int d)
     static uint32_t act_t;
     char nm[18];
     int n = plat_bta_rows(), st = plat_bta_state();
+    if (!plat_bta_avail() && (k != 1 || d > 0)) return;     /* (the Link build: only the phone's update here) */
     if (k == 2) { U.bt_sel = pl_clampi(U.bt_sel + d, 0, n > 0 ? n - 1 : 0); return; }
     if (now_ms - act_t < 700u) return;
     act_t = now_ms;
@@ -1420,7 +1421,7 @@ static void button_down(int b)
         else go_page(PG_SYNTH);
         break;
     case B_GLO:                         /* Mix, Setup, Bluetooth (PlayLoop FM BT), MIDI */
-        if (U.page == PG_SETUP && !U.btv && plat_bta_avail()) { U.btv = 1; U.hdr_focus_t = now_ms; U.full_redraw = 1; }
+        if (U.page == PG_SETUP && !U.btv && plat_upd_avail()) { U.btv = 1; U.hdr_focus_t = now_ms; U.full_redraw = 1; }
         else go_page(U.page == PG_MIX ? PG_SETUP : U.page == PG_SETUP ? PG_MIDI : PG_MIX);
         break;
     case B_SEQ: if (U.page != PG_SONG) { go_page(U.page == PG_PATTERN ? PG_SONG : PG_PATTERN); btn_used[B_SEQ] = 1; } break;   /* (on SONG: on release, a hold fills) */
@@ -1900,7 +1901,12 @@ void ui_frame(const pl_input_t *in)
 
     /* encoders */
     if (ofs_pending && !Q.playing) { ofs_pending = 0; plat_save_user(); }   /* (the offset kept: once stopped) */
-    if (in->enc[E_SELECT] && seq_following()) {      /* the tempo comes from outside: SELECT sets the SYNC OFFSET */
+#ifdef PL_LINK                                       /* (Link: the tempo is everyone's; with its card open SELECT turns it) */
+#define OFS_TURN (!(SYNC_IS_LINK(SET.sync) && U.overlay == OV_TEMPO))
+#else
+#define OFS_TURN 1
+#endif
+    if (in->enc[E_SELECT] && seq_following() && OFS_TURN) {      /* the tempo comes from outside: SELECT sets the SYNC OFFSET */
         char msg[28];
         SET.sync_ofs = (int8_t)pl_clampi(SET.sync_ofs + in->enc[E_SELECT], -125, 50);
         g_fmt(msg, sizeof msg, "sync offset %d ms", SET.sync_ofs * 2);

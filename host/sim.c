@@ -140,6 +140,7 @@ static int sim_bt, sim_bt_on;            /* bt 1: as the Bluetooth build (linked
 int plat_bt_avail(void) { return sim_bt; }
 int plat_bta_avail(void) { return 0; }      /* (Bluetooth audio out: the --bta firmware only) */
 int plat_bta_on(void) { return 0; }
+int plat_upd_avail(void) { return 0; }
 void plat_bta_power(int on) { (void)on; }
 void plat_bta_scan(void) {}
 int plat_bta_rows(void) { return 0; }
@@ -174,9 +175,9 @@ static void lk_tempo(double bpm) { double b = lk_beat((double)eng_now()); lk_bpm
 void plat_lk_set_bpm(float bpm) { if (plat_lk_on()) lk_tempo((double)bpm); }
 int plat_lk_playing(void) { return plat_lk_on() && lk_play_; }
 void plat_lk_set_playing(int on) { if (plat_lk_on()) lk_play_ = on; }
-int plat_lk_bar_at(int now, uint32_t *at)
+int plat_lk_bar_at(int now, int lead_ms, uint32_t *at)
 {
-    double t = (double)eng_now() + 0.03 * SR, b;
+    double t = (double)eng_now() + (0.03 + lead_ms * 0.001) * SR, b;
     if (!plat_lk_on()) return 0;
     b = lk_beat(t);
     if (now && !lk_peers_) {                    /* alone: a bar made to begin at once */
@@ -440,7 +441,7 @@ int main(int argc, char **argv)
                 long k, k1 = st_n, cnt = 0;
                 double mx = 0, sum = 0;
                 for (k = lk_chk_; k < k1; k++) {
-                    double e = st_at[k & 32767] - lk_at(lk_anchor_ + (double)st_k[k & 32767] * 0.25);
+                    double e = st_at[k & 32767] - lk_at(lk_anchor_ + (double)st_k[k & 32767] * 0.25) - SET.sync_ofs * 0.002 * SR;
                     if (st_at[k & 32767] < (double)eng_now() - 4.0 * SR) continue;
                     if (getenv("XDBG")) printf("step %ld (k %ld) err %.2f ms\n", k, st_k[k & 32767], e / SR * 1000.0);
                     if (e < 0) e = -e;

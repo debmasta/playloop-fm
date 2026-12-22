@@ -263,7 +263,7 @@ float plat_lk_bpm(void);                 /* the session's tempo, 0 not running *
 void plat_lk_set_bpm(float bpm);
 int plat_lk_playing(void);               /* the session's start / stop */
 void plat_lk_set_playing(int on);
-int plat_lk_bar_at(int now, uint32_t *at);   /* a run's step 0: the next bar line (now: alone, at once); its sample */
+int plat_lk_bar_at(int now, int lead_ms, uint32_t *at);   /* a run's step 0: the next bar line (now: alone, at once); its sample */
 int plat_lk_step_at(uint32_t k, uint32_t *at);   /* step k of the run: its sample */
 void plat_lk_enable(int on, int ap);
 void plat_save_user_later(void);         /* (pl_ui.c) the settings saved once stopped and idle */     /* SYNC LINK: the Wi-Fi (ap: the FM-1 the access point) and Link */

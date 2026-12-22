@@ -260,12 +260,12 @@ static int64_t lk_force_bar(int64_t t)
 
 /* where this run's step 0 is: the next bar line on the session's timeline (now: alone, a bar made to begin at once).
  * 1 and its sample; 0 Link not running */
-int plat_lk_bar_at(int now, uint32_t *at)
+int plat_lk_bar_at(int now, int lead_ms, uint32_t *at)   /* lead_ms: that much further ahead (SYNC OFFSET) */
 {
     int64_t t, b;
     if (!plat_lk_on())
         return 0;
-    t = plat_link_now() + LK_LEAD_US;
+    t = plat_link_now() + LK_LEAD_US + (int64_t)lead_ms * 1000;
     if (now && !plat_link_peers()) {
         lk_anchor = lk_force_bar(t);
     } else {

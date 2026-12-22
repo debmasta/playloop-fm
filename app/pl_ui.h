@@ -134,6 +134,7 @@ const char *plat_bt_peer(void);          /* the linked device's name ("" none) *
 /* Bluetooth audio out (the --bta build; else plat_bta_avail() is 0): A2DP to headphones and speakers. The rows: the
  * remembered devices first (0 the last one used), then what a scan found */
 int plat_bta_avail(void);
+int plat_upd_avail(void);                     /* the update from a phone (Bluetooth LE): the --bta and --link builds */
 int plat_bta_on(void);
 void plat_bta_power(int on);
 void plat_bta_scan(void);

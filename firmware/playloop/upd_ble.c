@@ -27,6 +27,12 @@
  * FM-1 -> page, by itself: 'q' (cancelled on the FM-1). */
 #define BLE_RAW_PIPE 1
 #define BLE_LL_TX_RING 512u
+#if PLAYLOOP_LINK                              /* (the Wi-Fi's radio has the same driver: this unit's entries, their own names) */
+#define isr_ble_event upd_isr_ble_event
+#define isr_ble_rx upd_isr_ble_rx
+#define ble_wl82_event_irq upd_ble_wl82_event_irq
+#define ble_wl82_rx_irq upd_ble_wl82_rx_irq
+#endif
 #include "upd_cfg.h"                           /* the firmware's: BLE_DEVICE_NAME */
 #define BLE_NAME_SEP " "
 #define BLE_API static

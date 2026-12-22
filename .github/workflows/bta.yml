@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Host simulator
-        run: cd host && ./build.sh && ./sim t_func.txt > /dev/null && ./sim t_pages.txt > /dev/null
+        run: cd host && ./build.sh && ./sim t_func.txt > /dev/null && ./sim t_pages.txt > /dev/null && ./sim_link t_link.txt > lk.log && ! grep FAIL lk.log
       - name: JieLi toolchain and AC79 SDK (cached)
         uses: actions/cache@v5
         with:
@@ -32,12 +32,19 @@ jobs:
           export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
           set -o pipefail; python3 tools/build.py --bta 2>&1 | tee build.log
           python3 tools/build.py --bta --tel > build-tel.log 2>&1 || { tail -20 build-tel.log; exit 1; }   # (the phone's)
+      - name: Build firmware (Ableton Link)
+        run: |
+          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
+          set -o pipefail; python3 tools/build.py --link 2>&1 | tee build-link.log
+          python3 tools/build.py --link --tel > build-link-tel.log 2>&1 || { tail -20 build-link-tel.log; exit 1; }   # (the phone's)
       - name: Published as the release "bta-dev"
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           touch build.log; files="build.log"
+          for f in build-tel.log build-link.log build-link-tel.log build/playloop-link.fwsc build/playloop-link-tel.fwsc; do [ -f $f ] && files="$f $files"; done
+          [ -f build/link/playloop.map ] && { gzip -c build/link/playloop.map > playloop-link-map.gz; files="$files playloop-link-map.gz"; }
           [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
           [ -f build/playloop-bta-tel.fwsc ] && files="build/playloop-bta-tel.fwsc $files"
           [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }

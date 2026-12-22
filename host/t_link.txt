@@ -36,3 +36,15 @@ tap PLAY
 wait 3000
 lk check 0.1
 lk state
+echo --- SYNC OFFSET -96 ms (SELECT 48 to the left): the steps that much before their sixteenths, a start too
+turn SELECT -48
+wait 3000
+lk mark
+wait 2000
+lk check 0.1
+tap PLAY
+tap PLAY
+wait 3000
+lk check 0.1
+lk state
+echo --- a tap on the tempo card: SELECT turns the session's tempo
