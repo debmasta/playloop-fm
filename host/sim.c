@@ -140,7 +140,11 @@ static int sim_bt, sim_bt_on;            /* bt 1: as the Bluetooth build (linked
 int plat_bt_avail(void) { return sim_bt; }
 int plat_bta_avail(void) { return 0; }      /* (Bluetooth audio out: the --bta firmware only) */
 int plat_bta_on(void) { return 0; }
+#ifdef PL_LINK
+int plat_upd_avail(void) { return 1; }
+#else
 int plat_upd_avail(void) { return 0; }
+#endif
 void plat_bta_power(int on) { (void)on; }
 void plat_bta_scan(void) {}
 int plat_bta_rows(void) { return 0; }

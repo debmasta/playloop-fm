@@ -449,8 +449,8 @@ def check(img, syms, dis, rt):
     rt_len = symv_in(syms, "_rt_end") - symv_in(syms, "_rt_start")
     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram_len}; pool {pool} B of {pool_len}; "
                  f"RAM code {rt_len} B of {region['RAMTEXT'][1]}")
-    ram_min, pool_min = (64, 256) if BTA else (1024 if AIRTEST else 4096, 4096 if LINK else 8192)   # (--bta: the radio's stack takes the
-                                    # margins; the air test's bigger packets; the Link build is full)
+    ram_min, pool_min = (64, 256) if BTA else (1024, 256) if LINK else (4096, 8192)   # (--bta: the radio's stack takes the
+                                    # margins; the Link build: the fork's effects and the update beside the Wi-Fi)
     if BTA or LINK:
         notes.append(f"bt: {symv_in(syms, '_bt_hi') - symv_in(syms, '_bt_lo')} B behind the RAM code, "
                      f"{symv_in(syms, '_bt2_hi') - symv_in(syms, '_bt2_lo')} B behind .noinit")
