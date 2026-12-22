@@ -50,7 +50,7 @@ lk state
 echo --- the tempo card open (HOME held, the TEMPO square): SELECT turns the session's tempo, else the offset
 down HOME
 wait 600
-tap W11
+tap w11
 up HOME
 turn SELECT -5
 wait 500
