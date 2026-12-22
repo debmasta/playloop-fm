@@ -2,6 +2,37 @@
 
 Newest first.
 
+## 2.6.1
+
+- **Ableton Link is in the official version:** one file for everybody, `playloop-2.6.1.fwsc`; the separate Link
+  build of 2.6.0 is gone. Setup, Sync: LINK AP (the FM-1 opens its own Wi-Fi, name and password on the screen) or
+  LINK WIFI (your network: on the viewer page connect, WIFI, SCAN, JOIN, once). Tempo, bar, start and stop, both
+  ways. The radio is off until you pick one of the two. Nothing is lost for it: tape effects, echo, USB audio,
+  MIDI and the mirror are as before. No Link Audio.
+- Everything else is as in 2.6.0: the MIDI page and MIDI map, and Launchpads on more USB hubs.
+
+## 2.6.0
+
+- **Ableton Link over Wi-Fi (beta):** a build of its own, in `playloop-link-2.6.0.zip` below: unpack it and install
+  the .fwsc inside like any update (songs and settings stay). Setup, Sync: LINK AP (the FM-1 opens its
+  own Wi-Fi, name and password on the screen) or LINK WIFI (your network, set up once on the viewer page). Tempo,
+  bar and start / stop, both ways. The tape effects and the echo are as long as in the normal build. There
+  is no Bluetooth sync in it, and no Link Audio. The normal build is without the radio, as before.
+- **Launchpad and controllers, more hubs:** the sockets behind a hub's second chip work (many hubs are two hub
+  chips in one case; what was plugged in behind the second one was never found). A hub or controller that is slow
+  to answer is asked again with longer pauses. With "nothing on port" Setup now points to a powered OTG adapter
+  (some USB-C hubs keep their data side shut for the FM-1); the manual says what each line means.
+- **Link build, Wi-Fi from a list:** the viewer page's WIFI panel has SCAN and a list of the networks the FM-1
+  hears (strongest first, with their signal); Other network... for a hidden one. Asking sets Sync to LINK WIFI.
+- **MIDI map:** what the Launchpad does, from any controller, a DAW or the MIDI IN jack, on a channel of its own
+  (the MIDI page, KNOB 3; off by default). Notes 0-15 steps, 16-19 pick track, 20-23 mute, 24-27 play the tracks,
+  32-47 punch-ins (held), 48-63 patterns, 64-69 play, REC, undo, redo, kit and pattern dice; CC 1 ALGORITHM, CC 2
+  the punch-in's amount, CC 20-23 track lengths, CC 102-107 the buttons. Kept in the settings.
+- **MIDI page:** GLO a third time (Mix, Setup, MIDI): KNOB 1 notes in, KNOB 2 notes out, KNOB 3 the MIDI map, and
+  the last note that came in. It replaces the hidden settings in Setup with a track key held.
+- **Fix, factory sounds:** a factory sound's name carried leftover bytes after its end into the kit (saved and
+  compared as bytes). Harmless to the sound, but it made a CI test fail at random.
+
 ## 2.5.5
 
 - **Fix, USB recording and MASTER (#14):** in USB ONLY and STEMS, MASTER turns only the speaker and headphones;

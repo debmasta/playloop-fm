@@ -53,6 +53,8 @@ BLE = False                          # --ble: the Bluetooth MIDI build (firmware
 BTA = False                          # --bta: Bluetooth audio out to headphones (firmware/bt, no JieLi libraries)
 TEL = False                          # --bta --tel: the phone's: USB audio in at 48 kHz too, no stems
 MEASURE = False                      # --ble --measure: link with room to spare, report the sizes, no package
+LINK = False                         # --link: Ableton Link over Wi-Fi (firmware/radio: fm1-base's own radio, no JieLi library)
+AIRTEST = False                      # --link --airtest: the Wi-Fi's send test (fm1_radio.c PL_AIRTEST), its own package
 # the app's units: the sound engine at -O2 (the audio interrupt), everything else -Os
 APP_UNITS = ["pl_engine.c", "pl_gfx.c", "pl_data.c", "pl_rand.c", "pl_seq.c", "pl_lab.c", "pl_undo.c",
              "pl_store.c", "pl_ui.c", "pl_draw.c", "pl_splash.c", "pl_grid.c", "pl_main.c"]
@@ -184,7 +186,9 @@ def hal_file(name):
 
 
 def ld_script():
-    """the linker script: app.ld, or app_ble.ld for --ble (--measure: its POOL widened, never packaged)"""
+    """the linker script: app.ld, app_link.ld for --link, or app_ble.ld for --ble (--measure: its POOL widened, never packaged)"""
+    if LINK:
+        return FW / "app_link.ld"
     if BTA:
         return FW / "app_bta.ld"
     if not BLE:
@@ -249,6 +253,18 @@ def build_app():
         flags += ["-Ifirmware", "-Ifirmware/ble", "-DPLAYLOOP_BLE=1", "-mllvm", "-pi32v2-large-program=true"]
     if BTA:                         # (the radio's drivers and the stack: header-only, in the platform unit)
         flags += ["-Ifirmware/playloop/bta", "-DPLAYLOOP_BTA=1"] + (["-DPLAYLOOP_TEL=1"] if TEL else []) + (["-DFELUCCA_UAC_TONE=1"] if os.environ.get("PLAYLOOP_TONE") == "1" else [])
+    if LINK:                        # the app's Link-build trims (PL_LINK) and the radio's units (firmware/radio)
+        flags += ["-DPL_LINK=1"]
+    radio = []
+    if LINK:                        # (the radio's include paths for the platform unit only: the app stays portable)
+        gen = OUT / "gen"
+        gen.mkdir(parents=True, exist_ok=True)
+        tables = (FW / "radio" / "chip" / "ble_rf_tables_v15.h").read_bytes()   # fm1_ble_rf.h includes it by this name
+        if not (gen / "ble_rf_tables.h").exists() or (gen / "ble_rf_tables.h").read_bytes() != tables:
+            (gen / "ble_rf_tables.h").write_bytes(tables)
+        r = "firmware/radio"
+        radio = (["-DPL_AIRTEST=1"] if AIRTEST else []) + ["-DPLAYLOOP_LINK=1", f"-I{gen.relative_to(SRC)}", f"-I{r}/chip", f"-I{r}/device", f"-I{r}/bt/ble",
+                 f"-I{r}/wifi", f"-I{r}/link"]
     if VERSION:
         flags.append(f'-DPL_VERSION="{VERSION}"')
     if DIAG:
@@ -256,7 +272,7 @@ def build_app():
     units = [("cc", "-c", hal_file("crt0.S"), "-o", OUT / "crt0.o"),
              ("cc", "-c", hal_file("fm1_vec.S"), "-o", OUT / "fm1_vec.o"),
              ("cc", "-c", hal_file("fm1_isr.S"), "-o", OUT / "fm1_isr.o"),
-             ("cc", *flags, "-c", FW / "playloop" / "playloop.c", "-o", OUT / "playloop.o")]
+             ("cc", *flags, *radio, "-c", FW / "playloop" / "playloop.c", "-o", OUT / "playloop.o")]
     objs = [OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o", OUT / "playloop.o"]
     for u in APP_UNITS:
         f = [("-O2" if x == "-Os" else x) for x in flags] if u in FAST_UNITS else flags
@@ -269,7 +285,7 @@ def build_app():
     elf = OUT / "playloop.elf"
     extra, ldflags = build_ble(flags) if BLE else ([], [])
     tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", *ldflags, "-T", ld_script(), *objs, *extra, "-o", elf)
-    if BLE:                         # every *ram_code* input really in RAM, not swallowed by the XIP *_code wildcard
+    if BLE and not LINK:            # every *ram_code* input really in RAM, not swallowed by the XIP *_code wildcard
         ram_code = re.findall(r"^\s*(\.\S*ram_code\S*)\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+)",
                               (OUT / "playloop.map").read_text(), re.M)
         bad = [n for n, a, size in ram_code if int(size, 16) and 0x02000000 <= int(a, 16) < 0x02100000]
@@ -381,7 +397,7 @@ def check(img, syms, dis, rt):
             notes.append(f"update unit: {uh - ul} B, first in the flash (sectors 0..{(uh - 0x02000000 + 4095) >> 12} kept for last), "
                          "reaches only itself and RAM")
     rt_calls = [ln.strip() for ln in rt.splitlines() if LINE.match(ln) and re.search(r"\bcall\b", ln)]
-    if BLE or BTA:                  # the radio calibration (BLE), the update's write (BTA, fm1_upd.c): calls within RAM only,
+    if BLE or BTA or LINK:              # the radio calibration (BLE), the update's write (BTA, fm1_upd.c): calls within RAM only,
                                     # nothing indirect, nothing in XIP
         bad = []
         for ln in rt.splitlines():
@@ -415,6 +431,15 @@ def check(img, syms, dis, rt):
                 errors.append(f"reference to ROM address {val:#010x}")
     if len(img) > APP_SLOT:
         errors.append(f"image {len(img)} B exceeds the app slot")
+    if LINK:                        # the Wi-Fi's DMA buffers below 0x01C20000 (felucca-bsp fm1_wifi.h FM1_WIFI_DMA_TOP)
+        for name in ("wifi_txb", "wifi_rxb"):
+            mm = re.search(r"^([0-9a-f]+) .*\s([0-9a-f]{8})\s+" + name + r"$", syms, re.M)
+            if not mm:
+                errors.append(f"{name}: not in the image")
+            elif int(mm.group(1), 16) + int(mm.group(2), 16) > 0x01C20000:
+                errors.append(f"{name} at {int(mm.group(1), 16):#x} reaches past 0x01C20000 (the Wi-Fi's DMA)")
+            else:
+                notes.append(f"{name} at {int(mm.group(1), 16):#x}, below the Wi-Fi's DMA limit")
     region = ld_regions()
     ram_org, ram_len = region["RAM"]
     pool_len = region["POOL"][1]
@@ -423,7 +448,8 @@ def check(img, syms, dis, rt):
     rt_len = symv_in(syms, "_rt_end") - symv_in(syms, "_rt_start")
     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram_len}; pool {pool} B of {pool_len}; "
                  f"RAM code {rt_len} B of {region['RAMTEXT'][1]}")
-    ram_min, pool_min = (64, 256) if BTA else (4096, 8192)   # (--bta: the radio's stack takes the margins)
+    ram_min, pool_min = (64, 256) if BTA else (1024 if AIRTEST else 4096, 4096 if LINK else 8192)   # (--bta: the radio's stack takes the
+                                    # margins; the air test's bigger packets; the Link build is full)
     if BTA:
         notes.append(f"bt: {symv_in(syms, '_bt_hi') - symv_in(syms, '_bt_lo')} B behind the RAM code, "
                      f"{symv_in(syms, '_bt2_hi') - symv_in(syms, '_bt2_lo')} B behind .noinit")
@@ -462,7 +488,7 @@ def mmio_check():
 
 
 def main():
-    global PRODUCT, VERSION, DIAG, BLE, BTA, TEL, MEASURE, OUT, LDR
+    global PRODUCT, VERSION, DIAG, BLE, BTA, TEL, MEASURE, LINK, AIRTEST, OUT, LDR
     ap = argparse.ArgumentParser()
     ap.add_argument("--release", metavar="X.Y", help="release build: version string vX.Y in the package name")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
@@ -471,9 +497,15 @@ def main():
     ap.add_argument("--bta", action="store_true", help="Bluetooth audio out (headphones): build/playloop-bta.fwsc")
     ap.add_argument("--tel", action="store_true", help="with --bta: USB audio in at 48 kHz too, no stems (phones): build/playloop-bta-tel.fwsc")
     ap.add_argument("--measure", action="store_true", help="(--ble) report the memory use only, no package")
+    ap.add_argument("--link", action="store_true", help="the Ableton Link build (Wi-Fi): build/playloop-link.fwsc")
+    ap.add_argument("--airtest", action="store_true", help="(--link) the Wi-Fi send test: build/playloop-link-airtest.fwsc")
     a = ap.parse_args()
     DIAG = a.diag
     BLE, MEASURE = a.ble or os.environ.get("PLAYLOOP_BLE") == "1", a.measure
+    LINK = a.link or os.environ.get("PLAYLOOP_LINK") == "1"
+    AIRTEST = LINK and a.airtest
+    if LINK and BLE:
+        raise SystemExit("--link and --ble: one radio build at a time (the Link build has Bluetooth of its own)")
     name = "playloop-diag.fwsc" if a.diag else "playloop.fwsc"
     pkg_dir = OUT
     BTA = a.bta
@@ -491,6 +523,10 @@ def main():
         name = name.replace("playloop", "playloop-bt")
         OUT = SRC / "build" / "bt"  # its own objects: the plain build's stay as they are
         LDR = OUT / "loader"
+    if LINK:
+        name = name.replace("playloop", "playloop-link-airtest" if AIRTEST else "playloop-link")
+        OUT = SRC / "build" / ("link-air" if AIRTEST else "link")
+        LDR = OUT / "loader"
     if a.release:
         if not re.fullmatch(r"\d+\.\d+(\.\d+)?(-[A-Za-z0-9]+)?", a.release):
             raise SystemExit(f"--release {a.release}: use X.Y or X.Y.Z")
@@ -498,7 +534,7 @@ def main():
         # release identity carries the version (the hub and the players update in place): 1.2.0 -> FM-1_97010200
         _v = [int(x) for x in re.match(r"\d+(\.\d+)?(\.\d+)?", a.release).group(0).split(".")] + [0, 0]
         PRODUCT = f"FM-1_970{_v[0]}{_v[1]:02d}{_v[2]:02d}"
-        name = f"playloop{'-bt' if BLE else '-bta' if BTA else ''}-{a.release}.fwsc"
+        name = f"playloop{'-bt' if BLE else '-bta' if BTA else '' if LINK else '-nolink'}-{a.release}.fwsc"   # (2.6.1: the Link build is the official one)
     if not (FW / "bsp" / "chip" / "fm1_cc.h").exists():
         raise SystemExit("firmware/bsp is empty (felucca-bsp)")
     fm1pkg_make.SDK = a.sdk

@@ -403,7 +403,7 @@ uint8_t *pl_upd_mem(int i, uint32_t *n);
 #define UPD_GFX_RESET() g_noclip()
 static uint8_t *upd_mem(int i, uint32_t *n)    /* the engine's areas, then Bluetooth audio's ring (not started) */
 {
-    if (i == 7) { *n = sizeof gb_ring; return (uint8_t *)gb_ring; }
-    return i < 7 ? pl_upd_mem(i, n) : 0;
+    if (i == 6) { *n = sizeof gb_ring; return (uint8_t *)gb_ring; }   /* (after the undo steps: one store since 2.6.0) */
+    return i < 6 ? pl_upd_mem(i, n) : 0;
 }
 #include "fm1_upd.c"

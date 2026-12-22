@@ -51,7 +51,7 @@ int plat_flash_prog_rt(int s, uint32_t off, const void *src, uint32_t n)
     return plat_flash_prog(s, off, src, n);
 }
 void plat_uboot(void) { printf("[uboot requested]\n"); }
-const char *plat_version(void) { return "PLAYLOOP FM 2.5.5 (SIM)"; }
+const char *plat_version(void) { return "PLAYLOOP FM 2.6.1 (SIM)"; }
 void plat_set_palette(int idx, int inv) { palette = idx; invert = inv; }
 void plat_set_leds_level(int lv) { (void)lv; }
 /* the Launchpad (SETUP > USB GRID): connected at once; programmer mode and RGB SysEx land in lp[] (as Tapform FM) */
@@ -154,6 +154,54 @@ const char *plat_bta_rev(void) { return ""; }
 void plat_bt_enable(int on) { sim_bt_on = on && sim_bt; }
 int plat_bt_state(void) { return sim_bt_on ? 4 : 0; }
 const char *plat_bt_peer(void) { return sim_bt_on ? "FOMAJAM 1A2B" : ""; }
+
+#ifdef PL_LINK
+/* the Link build's session, simulated (sim_link: build.sh): a timeline (beat 0 at sample lk_s0, lk_bpm), its peers and its
+ * start / stop, as fm1_radio.c gives them from link.c. lk on BPM PEERS | lk off | lk play 1|0 (a peer's start / stop) |
+ * lk tempo BPM (a peer's change: the beat now kept) | lk check MS: each step since against its sixteenth on the
+ * timeline (MS: the limit), and the run's step 0 against the bar line */
+static int lk_on_, lk_peers_, lk_play_, lk_want_;
+static double lk_bpm_ = 120.0, lk_s0_, lk_anchor_;
+static long lk_chk_;
+static uint8_t lk_rec_[336];
+static double lk_spb(void) { return 60.0 * SR / lk_bpm_; }
+static double lk_beat(double s) { return (s - lk_s0_) / lk_spb(); }
+static double lk_at(double b) { return lk_s0_ + b * lk_spb(); }
+int plat_lk_on(void) { return lk_on_ && lk_want_; }
+int plat_lk_peers(void) { return plat_lk_on() ? lk_peers_ : 0; }
+float plat_lk_bpm(void) { return plat_lk_on() ? (float)lk_bpm_ : 0.0f; }
+static void lk_tempo(double bpm) { double b = lk_beat((double)eng_now()); lk_bpm_ = bpm; lk_s0_ = (double)eng_now() - b * lk_spb(); }
+void plat_lk_set_bpm(float bpm) { if (plat_lk_on()) lk_tempo((double)bpm); }
+int plat_lk_playing(void) { return plat_lk_on() && lk_play_; }
+void plat_lk_set_playing(int on) { if (plat_lk_on()) lk_play_ = on; }
+int plat_lk_bar_at(int now, uint32_t *at)
+{
+    double t = (double)eng_now() + 0.03 * SR, b;
+    if (!plat_lk_on()) return 0;
+    b = lk_beat(t);
+    if (now && !lk_peers_) {                    /* alone: a bar made to begin at once */
+        lk_anchor_ = (double)((long)(b / 4.0) + 1) * 4.0;
+        lk_s0_ = t - lk_anchor_ * lk_spb();
+    } else {
+        lk_anchor_ = b <= 0.0 ? 0.0 : (double)(long)((b + 3.999999) / 4.0) * 4.0;
+    }
+    *at = (uint32_t)(lk_at(lk_anchor_) + 0.5);
+    printf("lk: run starts at beat %.0f (%s), %.1f ms from now\n", lk_anchor_, now && !lk_peers_ ? "alone: at once" : "the next bar",
+           (lk_at(lk_anchor_) - (double)eng_now()) * 1000.0 / SR);
+    return 1;
+}
+int plat_lk_step_at(uint32_t k, uint32_t *at)
+{
+    if (!plat_lk_on()) return 0;
+    *at = (uint32_t)(lk_at(lk_anchor_ + (double)k * 0.25) + 0.5);
+    return 1;
+}
+void plat_lk_enable(int on, int ap) { (void)ap; lk_want_ = on; }
+void plat_lk_caption(char *out, int n) { snprintf(out, (size_t)n, "Link: %d peers, %d bpm", plat_lk_peers(), (int)(plat_lk_bpm() + 0.5f)); }
+uint32_t plat_lk_state(void) { return (uint32_t)plat_lk_on() | (uint32_t)lk_peers_ << 1; }
+uint8_t *plat_radio_rec(int *n) { *n = (int)sizeof lk_rec_; return lk_rec_; }
+int plat_radio_rec_dirty(void) { return 0; }
+#endif
 
 int sim_hp = 0;
 static int stems_watch;
@@ -381,6 +429,31 @@ int main(int argc, char **argv)
                    (double)seq_ext_bpm(), cnt ? sum / cnt / SR * 1000.0 : 0.0, mx / SR * 1000.0, cnt);
             if (a[0] && mx / SR * 1000.0 > atof(a)) { printf("xcheck: FAIL, more than %s ms off\n", a); return 1; }   /* xcheck MS: a limit */
         }
+#ifdef PL_LINK
+        else if (!strcmp(cmd, "lk")) {
+            if (!strcmp(a, "on")) { lk_on_ = 1; lk_bpm_ = n > 2 ? atof(b) : 120.0; lk_peers_ = n > 3 ? atoi(arg3) : 0; lk_s0_ = (double)eng_now() - 1.37 * lk_spb(); }
+            else if (!strcmp(a, "off")) lk_on_ = 0;
+            else if (!strcmp(a, "play")) lk_play_ = atoi(b);
+            else if (!strcmp(a, "tempo")) lk_tempo(atof(b));
+            else if (!strcmp(a, "state")) printf("lk: playing %d, seq %d, song %d bpm, session %.1f bpm, sync %d\n", lk_play_, Q.playing, S.bpm, lk_bpm_, SET.sync);
+            else if (!strcmp(a, "check")) {     /* each step scheduled since: off its sixteenth by how much */
+                long k, k1 = st_n, cnt = 0;
+                double mx = 0, sum = 0;
+                for (k = lk_chk_; k < k1; k++) {
+                    double e = st_at[k & 32767] - lk_at(lk_anchor_ + (double)st_k[k & 32767] * 0.25);
+                    if (st_at[k & 32767] < (double)eng_now() - 4.0 * SR) continue;
+                    if (getenv("XDBG")) printf("step %ld (k %ld) err %.2f ms\n", k, st_k[k & 32767], e / SR * 1000.0);
+                    if (e < 0) e = -e;
+                    if (e > mx) mx = e;
+                    sum += e; cnt++;
+                }
+                lk_chk_ = k1;
+                printf("lk check: %ld steps, off by avg %.2f ms, max %.2f ms\n", cnt, cnt ? sum / cnt / SR * 1000.0 : 0.0, mx / SR * 1000.0);
+                if (b[0] && mx / SR * 1000.0 > atof(b)) { printf("lk check: FAIL, more than %s ms off\n", b); return 1; }
+            }
+            else if (!strcmp(a, "mark")) { lk_chk_ = st_n; }   /* (the steps before: not checked) */
+        }
+#endif
         else if (!strcmp(cmd, "shot")) shot(a);
         else if (!strcmp(cmd, "wav")) { if (!strcmp(a, "off")) wav_end(); else wav_begin(a); }
         else if (!strcmp(cmd, "flash") && !strcmp(a, "save")) {
@@ -570,6 +643,11 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "fxon")) { int k; printf("fxon algo %d", algo_k); for (k = 0; k < NFX; k++) if ((Q.shown_bits >> k) & 1u) printf(" %d", k + 1); printf("\n"); }   /* the effects at work now */
         else if (!strcmp(cmd, "lane")) { int fk, st; printf("lane"); for (st = 0; st < STEPS; st++) { printf(" "); for (fk = 0; fk < NFX; fk++) if ((S.pat[Q.cur_slot].fx[st].mask >> fk) & 1u) printf("%d", fk + 1); if (!S.pat[Q.cur_slot].fx[st].mask) printf("."); } printf("\n"); }
         else if (!strcmp(cmd, "where")) printf("where slot %d step %d swing %d bpm %d\n", Q.cur_slot + 1, (int)(Q.tick_count % STEPS), S.swing, S.bpm);   /* the pattern playing, its step */
+        else if (!strcmp(cmd, "midi")) {   /* midi ST D1 D2 (hex status, decimal data): as from a computer or the jack */
+            uint8_t mst = (uint8_t)strtol(a, 0, 16), m1 = (uint8_t)atoi(b), m2 = (uint8_t)atoi(arg3);
+            if (!ui_map_in(mst, m1, m2) && (mst & 0xE0u) == 0x80u) ui_notes_in(mst, m1, m2);
+        }
+        else if (!strcmp(cmd, "morph")) printf("morph %.2f\n", (double)S.morph);
         else if (!strcmp(cmd, "notes")) printf("notes on %d off %d last %02X %d %d\n", notes_on, notes_off, nout_last & 0xFFu, (int)(nout_last >> 8 & 0x7Fu), (int)(nout_last >> 16 & 0x7Fu));   /* MIDI notes out */
         else if (!strcmp(cmd, "outgain")) printf("outgain usb %d engine %.2f speaker %.2f\n", SET.usb_only, (double)eng_master_now(), (double)sim_out_gain);
         else if (!strcmp(cmd, "lanepos")) printf("lanepos %d of %d, 1/%d\n", lane_shown + 1, S.pat[Q.cur_slot].fx_len ? S.pat[Q.cur_slot].fx_len : STEPS, 16 >> (S.pat[Q.cur_slot].fx_div & 3));   /* the lane's playhead */
