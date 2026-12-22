@@ -87,6 +87,7 @@ Setting: GLO twice (Setup), KNOB 4 **SYNC**:
 | PULSE | a Pocket Operator or Volca clock on the left channel, only while headphones are in (the drums are mono on the right then, so the headphones sound lopsided; use OFF for normal stereo); MIDI clock goes out over USB |
 | **LINK AP** | Ableton Link over the FM-1's own Wi-Fi: its name and password are on the screen; tempo, bar, start and stop, both ways |
 | **LINK WIFI** | Ableton Link on your network: set it up once on the viewer page (WIFI, SCAN, JOIN) |
+| | PlayLoop FM LINK (this fork, `tools/build.py --link`): with Link too, SELECT sets the SYNC OFFSET in ms (for a computer that plays the FM-1's sound late); with the tempo card open (HOME held, the TEMPO square) it turns the session's tempo. Setup, GLO again: FLY SWITCH, KNOB 2 left twice: another firmware from the phone |
 | **BT OUT** | (Bluetooth build) connects to the other FM-1 and sends it the clock: PlayLoop leads |
 | **BT IN** | (Bluetooth build) connects to the other FM-1 and follows its clock |
 

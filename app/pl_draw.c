@@ -548,7 +548,7 @@ static void knob_slots(kslot_t *k, char *cap, int capn, const char **hint)
             char nm[18];
             int st = plat_bta_state(), n = plat_bta_rows(), kind = plat_bta_row(U.bt_sel, nm);
             if (!plat_bta_avail()) {                   /* (the Link build: the phone's update alone) */
-                slot_label(&k[0], "-"); slot_label(&k[1], "Update"); pl_strncpy(k[1].value, "LEFT X2", 20);
+                slot_label(&k[0], "-"); slot_label(&k[1], "Update"); pl_strncpy(k[1].value, "TURN", 20);
                 slot_label(&k[2], "-"); slot_label(&k[3], "-");
                 pl_strncpy(cap, plat_version(), (size_t)capn);
                 break;

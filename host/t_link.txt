@@ -47,4 +47,11 @@ tap PLAY
 wait 3000
 lk check 0.1
 lk state
-echo --- a tap on the tempo card: SELECT turns the session's tempo
+echo --- the tempo card open (HOME held, the TEMPO square): SELECT turns the session's tempo, else the offset
+down HOME
+wait 600
+tap W11
+up HOME
+turn SELECT -5
+wait 500
+lk state
