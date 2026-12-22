@@ -141,7 +141,8 @@ const OURS = [{ name: "BREAK KAP FM-1", version: "dev", author: "toi", what: "to
   { name: "FRASIL BT", version: "dev", author: "toi", what: "ton fork de FRASIL 3.5, audio Bluetooth et MAJ par Bluetooth (FLY SWITCH BT) : GLO › BLUETOOTH, K3 gauche x2", url: "fw/frasil-bt.fwsc", site: "https://github.com/debmasta/frasil-bt" },
   { name: "JEAN-MICHEL", version: "dev", author: "toi", what: "ton fork de Clipper, avec la MAJ par Bluetooth : MENU › SYS › PHONE UPDATE", url: "fw/jean-michel.fwsc", site: "https://github.com/debmasta/Jean-Michel" },
   { name: "NUAGE FM-1", version: "dev", author: "toi", what: "granulaire, son capté par USB-C, MAJ par Bluetooth : GLO › GLO › PLAY", url: "fw/nuage.fwsc", site: "https://github.com/debmasta/playloop-fm" },
-  { name: "PLAYLOOP FM BT", version: "dev", author: "toi", what: "PlayLoop avec la sortie audio Bluetooth, MAJ par Bluetooth : SETUP › GLO › K2 gauche x2", url: "fw/playloop-bta.fwsc", site: "https://github.com/debmasta/playloop-fm" }];
+  { name: "PLAYLOOP FM BT", version: "dev", author: "toi", what: "PlayLoop avec la sortie audio Bluetooth, MAJ par Bluetooth : SETUP › GLO › K2 gauche x2", url: "fw/playloop-bta.fwsc", site: "https://github.com/debmasta/playloop-fm" },
+  { name: "PLAYLOOP FM LINK", version: "dev", author: "toi", what: "PlayLoop avec Ableton Link par Wi-Fi (sans audio Bluetooth), décalage en ms, MAJ par Bluetooth : SETUP › GLO › K2 gauche x2", url: "fw/playloop-link.fwsc", site: "https://github.com/debmasta/playloop-fm" }];
 const kinds = (x) => (Array.isArray(x.kind) ? x.kind : x.kind ? [x.kind] : []);
 const fname = (x) => (x.name + (x.version ? " " + x.version : "")).replace(/[^\w .+-]+/g, "").trim() + ".fwsc";
 async function loadHub() {
