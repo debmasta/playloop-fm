@@ -34,12 +34,12 @@ jobs:
           export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
           git fetch -q --unshallow || true
           mkdir -p /tmp/o
-          for c in 8004e0c 479e15f 8b3f5f9 58fb5e9 7f18c56 52651a1 330009e cc5042c 001ed55; do
+          for c in 52ab12a af62782 c5e17dc e1f9052 8906ca2 cf2ed55 50383dc 9524fe3 abd1ad2 620694a 3bdee07 2e56a41; do
             for t in "" --tel; do
               git worktree add -f -q /tmp/w$c$t $c 2>/dev/null || true
               (cd /tmp/w$c$t && python3 tools/build.py --bta $t > /tmp/o/$c$t.log 2>&1) || true
               f=$(ls /tmp/w$c$t/build/bta*/playloop.dis 2>/dev/null | head -1)
-              [ -n "$f" ] && { gzip -c $f > /tmp/o/$c$t.dis.gz; grep -B1 '^ 2001bd8:' $f | cut -c1-110 | sed "s/^/$c$t /"; grep 'call.*<SbcAnalysisFilter8 ' $f | head -1 | cut -c1-110 | sed "s/^/$c$t /"; }
+              [ -n "$f" ] && { gzip -c $f > /tmp/o/$c$t.dis.gz; grep -B1 '^ 2001bd8:' $f | cut -c1-110 | sed "s/^/$c$t /"; grep -A1 'call.*<SbcAnalysisFilter8 ' $f | head -2 | cut -c1-110 | sed "s/^/$c$t /"; }
             done
           done | tee /tmp/o/summary.txt
           gh release delete dbg-old -y --cleanup-tag 2>/dev/null || true
