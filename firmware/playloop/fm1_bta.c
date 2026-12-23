@@ -31,7 +31,11 @@
 #define BTI_RING 12u
 #define BA_ATTR IN_POOL
 #define SY_TPS_Q8 (24000000u * 256u / 44100u)   /* TIMER4 ticks a sample, Q8 (bt_acl.c's latency figure) */
-#define BTA_REV "BTA2"
+#define BTA_REV "BTA3"
+#include <stdint.h>
+static volatile uint8_t gb_calm_f;              /* a save runs (gb_calm) */
+#define BA_ENC_IN() do { if (gb_calm_f) __asm__ volatile("cli" ::: "memory"); } while (0)   /* (bt_acl.c: around the encoder) */
+#define BA_ENC_OUT() do { if (gb_calm_f) __asm__ volatile("csync\n\tsti" ::: "memory"); } while (0)
 
 /* no console: the stack's prints compile to nothing; its option parser's two helpers */
 static void con_puts(const char *s) { (void)s; }
@@ -246,11 +250,30 @@ static void gb_idle(void)                       /* the screen's waits (lcd_drain
     gb_pump();
     gb_pumping = 0;
 }
+static uint32_t gb_calm_t;
+static void gb_t5_prio(uint32_t p)              /* TIMER5's priority field only (the vectors are locked) */
+{
+    uint32_t sh = (FM1_IRQ_TIMER5 & 7u) * 4u, f = irq_save();
+    FM1_ICFG(FM1_IRQ_TIMER5) = (FM1_ICFG(FM1_IRQ_TIMER5) & ~(0xEu << sh)) | (p << 1) << sh;
+    irq_restore(f);
+}
+static int gb_calm_on(void) { return gb_calm_f; }
+static void gb_calm(void)                       /* a save begins or goes on: the scan at the audio's priority (3) */
+{
+    if (bta.mode == BTA_OFF)
+        return;
+    gb_calm_t = fm1_ms;
+    if (!gb_calm_f) {
+        gb_calm_f = 1;
+        gb_t5_prio(3);
+    }
+}
 static void gb_breathe(void)                    /* between a save's writes (fm1_main.c plat_flash_*) */
 {
     fm1_wdt_feed();
     if (!gb_loop_ok || gb_pumping || bta.mode == BTA_OFF)
         return;
+    gb_calm();
     gb_pumping = 1;
     bti_poll();
     gb_pump();
@@ -258,6 +281,10 @@ static void gb_breathe(void)                    /* between a save's writes (fm1_
 }
 static void gb_poll(void)
 {
+    if (gb_calm_f && fm1_ms - gb_calm_t > 100u) {   /* (the save is over: the scan above the audio again) */
+        gb_t5_prio(4);
+        gb_calm_f = 0;
+    }
     gb_loop_ok = 1;
     gb_pumping = 1;
     bti_poll();

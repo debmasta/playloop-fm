@@ -116,6 +116,7 @@ static int fm1_cpu1_fault_c(const uint32_t *f);   /* fm1_cpu1.h: 1 = the second 
  * f[0..15] r0..r15, f[16] reti, f[17] rete, f[18] retx, f[19] stub+6,
  * f[20] psr, f[21] icfg, f[22] usp, f[23] ssp, f[24] sp, f[25] interrupted rets.
  * Returns only to resume CPU0 after a fault of the second core's (FM1_CPU1) */
+static uint32_t fm1_crash_rete;                 /* the faulting instruction's return (pc: the last interrupt's) */
 void fm1_fault_c(uint32_t *f)
 {
     static volatile uint32_t in_fault;
@@ -133,6 +134,7 @@ void fm1_fault_c(uint32_t *f)
     fm1_crash.vec = (f[19] - (uint32_t)(uintptr_t)fm1_fatal_stubs) / 6u - 1u;
     fm1_crash.pc = f[16];
     fm1_crash.rets = f[25];
+    fm1_crash_rete = f[17];
     fm1_crash.emu = FM1_EMU_MSG;
     fm1_crash.dbg = FM1_DBG_MSG;
     fm1_crash.sp = f[24];

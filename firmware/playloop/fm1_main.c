@@ -723,8 +723,14 @@ static uint32_t sector_off(int s) { return s == 24 ? 0xE7000u : s < 4 ? 0x93000u
  * are looked after between the writes, as in the main loop. Only there: a save from inside that work is left alone */
 static void gb_breathe(void);
 #define FLASH_BREATHE() gb_breathe()
+/* a save with the headphones playing crashed now and then, always at the same place: the key scan's interrupt, taken
+ * inside the render, came back from fm1__keys to its address one bit off (docs/CPU.md's slip). So for the length of a
+ * save the scan waits for the render instead of nesting into it, and none of the two lands inside the SBC encoder */
+static void gb_calm(void);
+void plat_save_begin(void) { gb_calm(); }
 #else
 #define FLASH_BREATHE() ((void)0)
+void plat_save_begin(void) {}
 #endif
 
 int plat_flash_read(int s, uint32_t off, void *dst, uint32_t n)
@@ -1131,7 +1137,10 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
     g_noclip();
     g_clear(C_INK);
     g_caps("PLAYLOOP CRASH", 8, 8, 3, C_PAPER);
-    g_fmt(b, sizeof b, "VEC %d B2", (int)c->vec);   /* (B2: this fork's second 2.6.1) */
+#if !PLAYLOOP_BTA
+#define gb_calm_on() 0
+#endif
+    g_fmt(b, sizeof b, "VEC %d B3%s", (int)c->vec, gb_calm_on() ? " SAVE" : "");   /* (B3: this fork's third 2.6.1) */
     g_caps(b, 8, 40, 2, C_PAPER);
     {
         static const char H[] = "0123456789ABCDEF";
@@ -1146,15 +1155,17 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
         for (i = 0; i < 8u; i++) b[3 + i] = H[(v >> (28u - 4u * i)) & 15u];
         b[11] = 0;
         g_caps(b, 8, 80, 2, C_PAPER);
-        {   /* two columns: DBG EMU / the return address, SP / the last four branches / the code addresses on the
-             * stack from SP up (who called whom) */
+        {   /* two columns: DBG (EMU on top), the fault's own address / the return address, SP / the last four
+             * branches / four code addresses on the stack from SP up (who called whom) / r7, r10 */
+            const fm1_crash_ctx_t *x = &fm1_crash_ctx[c->count % FM1_CRASH_CTX_N];
             uint32_t vv[14], k, q;
             const uint32_t *w = (const uint32_t *)(uintptr_t)(c->sp & ~3u);
-            vv[0] = c->dbg; vv[1] = c->emu; vv[2] = c->rets; vv[3] = c->sp;
+            vv[0] = c->dbg | c->emu << 24; vv[1] = fm1_crash_rete; vv[2] = c->rets; vv[3] = c->sp;
             for (k = 0; k < 4u; k++) vv[4 + k] = c->etm[k];
             for (k = 8; k < 14u; k++) vv[k] = 0;
+            vv[12] = x->r[7]; vv[13] = x->r[10];
             if (c->sp >= (uint32_t)(uintptr_t)_ustack_lo && c->sp < (uint32_t)(uintptr_t)_sstack_top)
-                for (k = 8, q = 0; k < 14u && q < 400u && (uint32_t)(uintptr_t)(w + q) < (uint32_t)(uintptr_t)_sstack_top; q++)
+                for (k = 8, q = 0; k < 12u && q < 400u && (uint32_t)(uintptr_t)(w + q) < (uint32_t)(uintptr_t)_sstack_top; q++)
                     if (w[q] >= 0x02000120u && w[q] < (uint32_t)(uintptr_t)_etext) vv[k++] = w[q];
             for (k = 0; k < 14u; k++) {
                 for (i = 0; i < 8u; i++) b[i] = H[(vv[k] >> (28u - 4u * i)) & 15u];

@@ -15,6 +15,10 @@
 #endif
 #define BA_RXMAX 700u                              /* one L2CAP frame (the default MTU 672 + headers) */
 #define BA_SDPMAX 1024u                            /* the attribute lists, all continuations together */
+#ifndef BA_ENC_IN                                  /* (the firmware may keep the interrupts out of the encoder) */
+#define BA_ENC_IN() ((void)0)
+#define BA_ENC_OUT() ((void)0)
+#endif
 enum { BA_CH_SDP, BA_CH_SIG, BA_CH_MEDIA, BA_CH_SDPS, BA_CH_AVC, BA_NCH };   /* SDPS: the device's SDP channel to our
                                                     * server; AVC: its AVRCP control channel (AVCTP, PSM 0x0017) */
 static const uint16_t ba_cid[BA_NCH] = {0x0040u, 0x0041u, 0x0042u, 0x0043u, 0x0044u};   /* our channel ids */
@@ -401,7 +405,10 @@ int bt_audio_feed(const int32_t *q15_pcm, uint32_t n)   /* 1: it streams (audio.
         ba_pcm_cnt++;
         if (ba_pcm_cnt >= BT_SBC_SAMPLES_PER_FRAME) {
             uint8_t frame[128];
-            uint32_t slen = bt_sbc_encode(&ba_sbc, ba_pcm_acc, frame), k;
+            uint32_t slen, k;
+            BA_ENC_IN();
+            slen = bt_sbc_encode(&ba_sbc, ba_pcm_acc, frame);
+            BA_ENC_OUT();
             for (k = 0; k < slen && ba_mlen + k < sizeof ba_mbuf; k++)
                 ba_mbuf[ba_mlen + k] = frame[k];
             ba_mlen += k;

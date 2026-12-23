@@ -27,6 +27,7 @@
 int plat_flash_read(int sector, uint32_t off, void *dst, uint32_t n);
 int plat_flash_erase(int sector);
 int plat_flash_prog(int sector, uint32_t off, const void *src, uint32_t n);
+void plat_save_begin(void);              /* a save is about to be packed and written */
 
 typedef struct { uint8_t nsec, sec[MAXSEC]; uint16_t len; uint8_t bpm, pats; uint32_t crc; } slotinfo_t;
 typedef struct { uint32_t magic, seq; slotinfo_t slot[NSLOT]; uint32_t crc; } index_t;
@@ -746,6 +747,7 @@ int plat_save_slot(int slot)
     int len, need, k;
     uint8_t pick[MAXSEC];
     bg_cancel();
+    plat_save_begin();
     nx = IDX;
     len = store_song_encode(blob, BLOB_MAX);
     if (len < 0 || slot < 0 || slot >= NSLOT) return -1;

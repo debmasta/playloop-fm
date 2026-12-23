@@ -30,6 +30,7 @@ int plat_flash_read(int s, uint32_t off, void *d, uint32_t n)
     memcpy(d, &flash[s][off], n);
     return 0;
 }
+void plat_save_begin(void) {}
 int plat_flash_erase(int s)
 {
     if (s < 0 || s >= NSEC) return -1;
