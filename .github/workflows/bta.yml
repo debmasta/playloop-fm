@@ -3,7 +3,7 @@
 name: Build BTA
 on:
   push:
-    branches: [main, 'try*']
+    branches: [dbg-old]
   workflow_dispatch:
 permissions:
   contents: write
@@ -27,28 +27,20 @@ jobs:
           sudo apt-get install -y -q libtinfo5 libncurses5 || true
           [ -e ~/.jieli/toolchain ] || tools/get_toolchain.sh
           tools/ci_fetch_sdk.sh ~/.jieli/ac79-sdk
-      - name: Build firmware (Bluetooth audio)
-        run: |
-          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
-          set -o pipefail; python3 tools/build.py --bta 2>&1 | tee build.log
-          python3 tools/build.py --bta --tel > build-tel.log 2>&1 || { tail -20 build-tel.log; exit 1; }   # (the phone's)
-      - name: Build firmware (Ableton Link)
-        run: |
-          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
-          set -o pipefail; python3 tools/build.py --link 2>&1 | tee build-link.log
-          python3 tools/build.py --link --tel > build-link-tel.log 2>&1 || { tail -20 build-link-tel.log; exit 1; }   # (the phone's)
-      - name: Published as the release "bta-dev"
-        if: always()
+      - name: Old builds' code
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          touch build.log; files="build.log"
-          for f in build-tel.log build-link.log build-link-tel.log build/playloop-link.fwsc build/playloop-link-tel.fwsc; do [ -f $f ] && files="$f $files"; done
-          [ -f build/link/playloop.map ] && { gzip -c build/link/playloop.map > playloop-link-map.gz; files="$files playloop-link-map.gz"; }
-          [ -f build/playloop-bta.fwsc ] && files="build/playloop-bta.fwsc $files"
-          [ -f build/playloop-bta-tel.fwsc ] && files="build/playloop-bta-tel.fwsc $files"
-          [ -f build/bta/playloop.map ] && { gzip -c build/bta/playloop.map > playloop-map.gz; files="$files playloop-map.gz"; }
-          [ -f build/bta/playloop.dis ] && { gzip -c build/bta/playloop.dis > playloop-dis.gz; files="$files playloop-dis.gz"; }   # (a crash's PC: what it was)
-          tag=bta-dev; [ "$GITHUB_REF_NAME" = main ] || tag=bta-$GITHUB_REF_NAME   # (a try branch: its own release)
-          gh release delete $tag -y --cleanup-tag 2>/dev/null || true
-          gh release create $tag $files --prerelease --title "PlayLoop FM BT ($tag)" --notes "Bluetooth audio out: ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
+          export JIELI_TOOLCHAIN=$HOME/.jieli/toolchain AC79_SDK=$HOME/.jieli/ac79-sdk
+          git fetch -q --unshallow || true
+          mkdir -p /tmp/o
+          for c in 8004e0c 479e15f 8b3f5f9 58fb5e9 7f18c56 52651a1 330009e cc5042c 001ed55; do
+            for t in "" --tel; do
+              git worktree add -f -q /tmp/w$c$t $c 2>/dev/null || true
+              (cd /tmp/w$c$t && python3 tools/build.py --bta $t > /tmp/o/$c$t.log 2>&1) || true
+              f=$(ls /tmp/w$c$t/build/bta*/playloop.dis 2>/dev/null | head -1)
+              [ -n "$f" ] && { gzip -c $f > /tmp/o/$c$t.dis.gz; grep -B1 '^ 2001bd8:' $f | cut -c1-110 | sed "s/^/$c$t /"; grep 'call.*<SbcAnalysisFilter8 ' $f | head -1 | cut -c1-110 | sed "s/^/$c$t /"; }
+            done
+          done | tee /tmp/o/summary.txt
+          gh release delete dbg-old -y --cleanup-tag 2>/dev/null || true
+          gh release create dbg-old /tmp/o/* --prerelease --title "Old builds' code" --notes "for a crash's address"
