@@ -718,6 +718,15 @@ static void input_read(uint32_t ms)
 #endif
 static uint32_t sector_off(int s) { return s == 24 ? 0xE7000u : s < 4 ? 0x93000u + (uint32_t)s * 4096u : 0xE8000u + (uint32_t)(s - 4) * 4096u; }
 
+#if PLAYLOOP_BTA
+/* a save takes a second and more (each 32 bytes wait for the gap after a render): the headphones' link and its audio
+ * are looked after between the writes, as in the main loop. Only there: a save from inside that work is left alone */
+static void gb_breathe(void);
+#define FLASH_BREATHE() gb_breathe()
+#else
+#define FLASH_BREATHE() ((void)0)
+#endif
+
 int plat_flash_read(int s, uint32_t off, void *dst, uint32_t n)
 {
     uint8_t *d = (uint8_t *)dst;
@@ -741,11 +750,13 @@ int plat_flash_erase(int s)
     if (!flash_ok || s < 0 || s >= NSEC) return -1;
     a = sector_off(s);
     if (!FL_XDATA_OK(a, 4096u)) return -8;
+    FLASH_BREATHE();
     f = irq_save();
     audio_silence();                         /* the erase stops everything for ~20 ms: silence, not a buzz */
     fm1__led_lines(0);                       /* (and no column stuck lit) */
     rc = FL_FAR(fl_erase4k_ram)(a, &took);
     irq_restore(f);
+    FLASH_BREATHE();
     return rc;
 }
 
@@ -803,6 +814,7 @@ int plat_flash_prog(int s, uint32_t off, const void *src, uint32_t n)
         if (rc) return rc;
         chunk_learn(took);
         a += k; p += k; n -= k;
+        FLASH_BREATHE();
     }
     return 0;
 }
@@ -1119,7 +1131,7 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
     g_noclip();
     g_clear(C_INK);
     g_caps("PLAYLOOP CRASH", 8, 8, 3, C_PAPER);
-    g_fmt(b, sizeof b, "VEC %d", (int)c->vec);
+    g_fmt(b, sizeof b, "VEC %d B2", (int)c->vec);   /* (B2: this fork's second 2.6.1) */
     g_caps(b, 8, 40, 2, C_PAPER);
     {
         static const char H[] = "0123456789ABCDEF";
@@ -1134,17 +1146,20 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
         for (i = 0; i < 8u; i++) b[3 + i] = H[(v >> (28u - 4u * i)) & 15u];
         b[11] = 0;
         g_caps(b, 8, 80, 2, C_PAPER);
-        g_caps(BTA_REV, 8, 100, 2, C_PAPER);
-        {   /* what the core said (EMU: stack, DBG: writes, bus, PC limit), where it was, what was held */
-            static const char *const N[5] = {"EMU ", "DBG ", "RET ", "SP  ", "FX  "};
-            uint32_t vv[5];
-            int k;
-            vv[0] = c->emu; vv[1] = c->dbg; vv[2] = c->rets; vv[3] = c->sp; vv[4] = Q.live_bits;
-            for (k = 0; k < 5; k++) {
-                for (i = 0; i < 4u; i++) b[i] = N[k][i];
-                for (i = 0; i < 8u; i++) b[4 + i] = H[(vv[k] >> (28u - 4u * i)) & 15u];
-                b[12] = 0;
-                g_caps(b, 8, 124 + 20 * k, 2, C_PAPER);
+        {   /* two columns: DBG EMU / the return address, SP / the last four branches / the code addresses on the
+             * stack from SP up (who called whom) */
+            uint32_t vv[14], k, q;
+            const uint32_t *w = (const uint32_t *)(uintptr_t)(c->sp & ~3u);
+            vv[0] = c->dbg; vv[1] = c->emu; vv[2] = c->rets; vv[3] = c->sp;
+            for (k = 0; k < 4u; k++) vv[4 + k] = c->etm[k];
+            for (k = 8; k < 14u; k++) vv[k] = 0;
+            if (c->sp >= (uint32_t)(uintptr_t)_ustack_lo && c->sp < (uint32_t)(uintptr_t)_sstack_top)
+                for (k = 8, q = 0; k < 14u && q < 400u && (uint32_t)(uintptr_t)(w + q) < (uint32_t)(uintptr_t)_sstack_top; q++)
+                    if (w[q] >= 0x02000120u && w[q] < (uint32_t)(uintptr_t)_etext) vv[k++] = w[q];
+            for (k = 0; k < 14u; k++) {
+                for (i = 0; i < 8u; i++) b[i] = H[(vv[k] >> (28u - 4u * i)) & 15u];
+                b[8] = 0;
+                g_caps(b, 8 + 116 * (int)(k & 1u), 100 + 19 * (int)(k >> 1), 2, C_PAPER);
             }
         }
 #endif

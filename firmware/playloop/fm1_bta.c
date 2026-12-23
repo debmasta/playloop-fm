@@ -246,11 +246,21 @@ static void gb_idle(void)                       /* the screen's waits (lcd_drain
     gb_pump();
     gb_pumping = 0;
 }
+static void gb_breathe(void)                    /* between a save's writes (fm1_main.c plat_flash_*) */
+{
+    fm1_wdt_feed();
+    if (!gb_loop_ok || gb_pumping || bta.mode == BTA_OFF)
+        return;
+    gb_pumping = 1;
+    bti_poll();
+    gb_pump();
+    gb_pumping = 0;
+}
 static void gb_poll(void)
 {
     gb_loop_ok = 1;
-    bti_poll();
     gb_pumping = 1;
+    bti_poll();
     gb_pump();
     gb_pumping = 0;
     if (bta.key_new) {                          /* (our address made, a device bonded or forgotten: kept when quiet) */
