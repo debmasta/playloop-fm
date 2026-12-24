@@ -18,6 +18,11 @@ static const uint8_t PANEL_ENC[NENC] = {0, 1, 6, 2, 3, 4, 5};
  * read as "two failed boots" and every start went straight to UBOOT (bsp/chip/fm1_irq.h, fm1_crash). */
 volatile struct { uint32_t magic, pending, failed; } pl_bootguard __attribute__((section(".noinit")));
 #define bootguard pl_bootguard
+/* what the last run was doing, for a stop without a crash (a freeze the watchdog ends, a supply that dips): kept
+ * through the reset, shown at the next start (bbox_show) */
+#define BBOX_MAGIC 0x424F5836u
+volatile struct { uint32_t magic, stage, enc, batt, batt_min, load, up; } pl_bbox __attribute__((section(".noinit")));
+#define bbox pl_bbox
 static volatile uint32_t audio_halves, audio_late, audio_max_us, audio_last_us, audio_t0, late_flash;
 static volatile uint8_t in_audio;
 #if PLAYLOOP_BTA
@@ -684,6 +689,31 @@ static void leds_out(void)
 static pl_input_t inp;
 static int32_t pot_sm = 800 * 16;
 
+static int32_t batt_acc, batt_raw;
+int plat_battery(void)                       /* the stock firmware's thresholds, as fm1-base's (4 counts of slack) */
+{
+    static const int16_t AT[3] = {531, 561, 591};
+    static int bars = -1;
+    if (usb.config) return 4;
+    if (!batt_raw) return -1;
+    if (bars < 0) bars = (batt_raw >= AT[0]) + (batt_raw >= AT[1]) + (batt_raw >= AT[2]);
+    while (bars < 3 && batt_raw >= AT[bars] + 4) bars++;
+    while (bars > 0 && batt_raw < AT[bars - 1] - 4) bars--;
+    return bars;
+}
+static void batt_read(uint32_t ms)           /* ten a second, averaged over 16 */
+{
+    static uint32_t at;
+    int32_t b;
+    if (ms - at < 100u) return;
+    at = ms;
+    b = fm1_adc_read(FM1_ADC_BATT);
+    if (b <= 0) return;
+    batt_acc = batt_acc ? batt_acc - (batt_acc >> 4) + (b << 4) : b << 8;
+    batt_raw = (batt_acc + 128) >> 8;
+    bbox.batt = (uint32_t)batt_raw;
+    if ((uint32_t)b < bbox.batt_min) bbox.batt_min = (uint32_t)b;   /* (the dips, not averaged) */
+}
 static void input_read(uint32_t ms)
 {
     static uint32_t pot_at;
@@ -704,6 +734,7 @@ static void input_read(uint32_t ms)
         if (a >= 0) pot_sm += (a * 16 - pot_sm) / 4;
         inp.master = (uint16_t)(pot_sm / 16);
     }
+    batt_read(ms);
     inp.usb = usb.config != 0;
 }
 
@@ -1143,8 +1174,8 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
 #if !PLAYLOOP_BTA
 #define gb_calm_on() 0
 #endif
-    /* B5: this fork's fifth 2.6.1; V: the supplies' levels as they are now (VDC14, SYSVDD: 7.15 is the stock) */
-    g_fmt(b, sizeof b, "V%d B5 %d.%d%s", (int)c->vec, (int)fm1_vdc14(), (int)fm1_sysvdd(), gb_calm_on() ? " SV" : "");
+    /* B6: this fork's sixth 2.6.1; V: the supplies' levels as they are now (VDC14, SYSVDD: 7.15 is the stock) */
+    g_fmt(b, sizeof b, "V%d B6 %d.%d%s", (int)c->vec, (int)fm1_vdc14(), (int)fm1_sysvdd(), gb_calm_on() ? " SV" : "");
     g_caps(b, 8, 40, 2, C_PAPER);
     {
         static const char H[] = "0123456789ABCDEF";
@@ -1217,6 +1248,45 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
 }
 
 /* ------------------------------------------------------------ main */
+#if PLAYLOOP_BTA
+/* the last run stopped without a crash screen: what the reset says (W the watchdog, L a supply too low), where the
+ * loop was, the battery (its average and its lowest reading), the render's last time. A key goes on, or 60 s */
+static void bbox_show(void)
+{
+    char b[24];
+    uint32_t t, was;
+    uint8_t r = fm1_boot.p3_rst;
+    if (bbox.magic != BBOX_MAGIC || !(r & 0x26u)) return;
+    bbox.magic = 0;
+    g_noclip();
+    g_clear(C_INK);
+    g_caps("IT STOPPED", 8, 8, 3, C_PAPER);
+    g_caps((r & 4u) ? "FROZEN: WATCHDOG" : "SUPPLY TOO LOW", 8, 44, 2, C_PAPER);
+    g_fmt(b, sizeof b, "B6 RST %d.%d", (int)r, (int)(fm1_boot.rst_src & 0xFFFFu));
+    g_caps(b, 8, 72, 2, C_PAPER);
+    g_fmt(b, sizeof b, "STAGE %d ENC %d", (int)bbox.stage, (int)bbox.enc);
+    g_caps(b, 8, 96, 2, C_PAPER);
+    g_fmt(b, sizeof b, "BATT %d LOW %d", (int)bbox.batt, (int)bbox.batt_min);
+    g_caps(b, 8, 120, 2, C_PAPER);
+    g_fmt(b, sizeof b, "LOAD %d", (int)bbox.load);
+    g_caps(b, 8, 144, 2, C_PAPER);
+    g_fmt(b, sizeof b, "AFTER %d S", (int)bbox.up);
+    g_caps(b, 8, 168, 2, C_PAPER);
+    g_caps("ANY KEY: GO ON", 8, 232, 1, C_PAPER);
+    lcd_full = 1;
+    lcd_flush();
+    was = fm1_in.notes | fm1_in.buttons;
+    for (t = 0; t < 3000u; t++) {
+        uint32_t now = fm1_in.notes | fm1_in.buttons;
+        fm1_wdt_feed();
+        fm1_delay_ms(20);
+        if (t > 25u && now & ~was) break;
+        was &= now;
+    }
+    lcd_full = 1;
+}
+#endif
+
 static void pl_fm1_main(void)
 {
     uint32_t last_frame = 0;
@@ -1289,9 +1359,18 @@ static void pl_fm1_main(void)
     }
 #endif
 
+#if PLAYLOOP_BTA
+    bbox_show();
+#endif
+    bbox.stage = bbox.enc = bbox.batt = bbox.load = bbox.up = 0;
+    bbox.batt_min = 9999u;
+    bbox.magic = BBOX_MAGIC;
     for (;;) {
         uint32_t m = fm1_ms;
         fm1_wdt_feed();
+        bbox.up = m / 1000u;
+        bbox.load = audio_last_us;
+        bbox.stage = 1;
         host_service(m);                         /* the Launchpad, when the port hosts it */
 #if PLAYLOOP_LINK
         radio_service();                         /* the radio's start and its part of the loop (fm1_radio.c) */
@@ -1300,8 +1379,10 @@ static void pl_fm1_main(void)
         bt_service();                            /* the radio's slice, the link, MIDI clock both ways */
 #endif
 #if PLAYLOOP_BTA
+        bbox.stage = 2;
         gb_poll();                               /* the stack's receptions, the audio to the headphones */
 #endif
+        bbox.stage = 3;
         usb_retry(m);
         if (m > 30000u && bootguard.pending) {   /* it runs: the next boot is not a loop */
             bootguard.pending = 0;
@@ -1316,12 +1397,15 @@ static void pl_fm1_main(void)
             lcd_full = 1;
         }
         if (usb.uboot_req) plat_uboot();         /* SysEx F0 22 24 35 7D F7 from the host */
+        bbox.stage = 4;
         lcd_pump();
         if (m - last_frame >= 16u && lcd_idle()) {   /* up to 60 frames a second, as fast as the panel takes them */
             last_frame = m;
             input_read(m);
+            bbox.stage = 5;
             pl_app_frame(&inp, m);
             leds_out();
+            bbox.stage = 6;
             lcd_begin();
             if (mir_fast) mir_pump(m);           /* the picture as it was drawn */
         } else {
