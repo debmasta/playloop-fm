@@ -97,16 +97,7 @@ static void draw_header_h(int hh)
     x -= g_caps_w(b, 2) + 8;
     g_fmt(b, sizeof b, "%c%02d", S.song_on ? 'S' : 'P', Q.cur_slot + 1);
     g_caps_r(b, x, ty, 2, C_PAPER);
-    x -= g_caps_w(b, 2) + 8;
-    if (Q.ev_amt) { draw_die(x - 12, ty - 1); x -= 18; }
-    {   /* the battery: three bars; the last one gone: the frame blinks. Power on the USB port: a full one */
-        int bat = plat_battery(), k;
-        if (bat > 0 || (bat == 0 && (frame / 15) % 2 == 0)) {
-            g_rect(x - 16, ty, 15, 9, C_PAPER);
-            g_fill(x - 1, ty + 3, 2, 3, C_PAPER);
-            for (k = 0; k < 3 && k < bat; k++) g_fill(x - 14 + 4 * k, ty + 2, 3, 5, C_PAPER);
-        }
-    }
+    if (Q.ev_amt) draw_die(x - g_caps_w(b, 2) - 8 - 12, ty - 1);
     if (S.morph > 0.0f) {                              /* morph: a hairline along the bottom, as on the Playdate */
         int mw = (int)(S.morph * GW + 0.5f);
         g_fill(0, hh - 2, mw, 2, C_XOR);
@@ -1116,6 +1107,16 @@ static void pips(int xl, int xr, int y, int fg)
     }
 }
 
+/* the battery, 17 wide, its left edge at x: three bars; none left: the frame blinks; full too with power on USB */
+static void draw_batt(int x, int y, int bat)
+{
+    int k;
+    if (bat == 0 && (frame / 15) % 2) return;
+    g_rect(x, y, 15, 10, C_PAPER);
+    g_fill(x + 15, y + 3, 2, 4, C_PAPER);
+    for (k = 0; k < 3 && k < bat; k++) g_fill(x + 2 + 4 * k, y + 2, 3, 6, C_PAPER);
+}
+
 static void draw_top(const char *title, int with_pips)
 {
     char b[24];
@@ -1135,6 +1136,7 @@ static void draw_top(const char *title, int with_pips)
     x -= g_caps_w(b, 2);                           /* x: the left edge of what is drawn so far */
     if (Q.ev_amt) { x -= 7 + 12; draw_die(x, 2); }
     if (lfo_any()) { x -= (Q.ev_amt ? 3 : 7) + 12; g_icon(IC_LFO, 12, x, 2, 1, C_PAPER); }   /* an LFO is at work (1.5) */
+    { int bat = plat_battery(); if (bat >= 0) { x -= 7 + 17; draw_batt(x, 3, bat); } }
     if (with_pips) pips(pip_left(), x, 6, C_PAPER);
     if (S.morph > 0.0f) g_fill(0, HH - 2, (int)(S.morph * GW + 0.5f), 2, C_XOR);   /* morph: a hairline */
 }
