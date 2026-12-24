@@ -354,7 +354,9 @@ static void fm1__key(uint32_t id, uint32_t closed)
     }
 }
 
-static void fm1__keys(uint32_t p)                  /* the keys of column p, just read */
+/* (this and fm1__frame inline: no return of their own inside the scan's interrupt. Every Bluetooth crash of PlayLoop
+ * was fm1__keys' return, taken over the render, its address one bit off) */
+FM1_INLINE void fm1__keys(uint32_t p)              /* the keys of column p, just read */
 {
     uint32_t r, raw = fm1_in.raw[p];
     for (r = 1; r < 5u; r++)
@@ -362,7 +364,7 @@ static void fm1__keys(uint32_t p)                  /* the keys of column p, just
             fm1__key((uint32_t)FM1_KEYMAP[r][p], (raw >> r) & 1u);
 }
 
-static void fm1__frame(void);
+FM1_INLINE void fm1__frame(void);
 
 static void fm1_input_scan(void)
 {
@@ -380,7 +382,7 @@ static void fm1_input_scan(void)
     fm1__frame();
 }
 
-static void fm1__frame(void)
+FM1_INLINE void fm1__frame(void)
 {
     uint32_t e;
     for (e = 0; e < FM1_NENC; e++) {               /* stock SOFT2 decoder + detents */

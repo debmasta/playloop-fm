@@ -725,7 +725,7 @@ static void gb_breathe(void);
 #define FLASH_BREATHE() gb_breathe()
 /* a save with the headphones playing crashed now and then, always at the same place: the key scan's interrupt, taken
  * inside the render, came back from fm1__keys to its address one bit off (docs/CPU.md's slip). So for the length of a
- * save the scan waits for the render instead of nesting into it, and none of the two lands inside the SBC encoder */
+ * save the scan waits for the render instead of nesting into it (at any time: fm1_input.h, fm1_bta.c BA_ENC_IN) */
 static void gb_calm(void);
 void plat_save_begin(void) { gb_calm(); }
 #else
@@ -1140,7 +1140,7 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
 #if !PLAYLOOP_BTA
 #define gb_calm_on() 0
 #endif
-    g_fmt(b, sizeof b, "VEC %d B3%s", (int)c->vec, gb_calm_on() ? " SAVE" : "");   /* (B3: this fork's third 2.6.1) */
+    g_fmt(b, sizeof b, "VEC %d B4%s", (int)c->vec, gb_calm_on() ? " SAVE" : "");   /* (B4: this fork's fourth 2.6.1) */
     g_caps(b, 8, 40, 2, C_PAPER);
     {
         static const char H[] = "0123456789ABCDEF";
