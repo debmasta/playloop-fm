@@ -1127,6 +1127,9 @@ void plat_uboot(void)
     fm1_enter_uboot();
 }
 
+#if PLAYLOOP_BTA
+static uint8_t fault_keys[FM1_NCOL];         /* the matrix's keys and buttons (the knobs' contacts left out) */
+#endif
 static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, the screen says so, reset */
 {
     char b[16];
@@ -1140,7 +1143,8 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
 #if !PLAYLOOP_BTA
 #define gb_calm_on() 0
 #endif
-    g_fmt(b, sizeof b, "VEC %d B4%s", (int)c->vec, gb_calm_on() ? " SAVE" : "");   /* (B4: this fork's fourth 2.6.1) */
+    /* B5: this fork's fifth 2.6.1; V: the supplies' levels as they are now (VDC14, SYSVDD: 7.15 is the stock) */
+    g_fmt(b, sizeof b, "V%d B5 %d.%d%s", (int)c->vec, (int)fm1_vdc14(), (int)fm1_sysvdd(), gb_calm_on() ? " SV" : "");
     g_caps(b, 8, 40, 2, C_PAPER);
     {
         static const char H[] = "0123456789ABCDEF";
@@ -1175,12 +1179,36 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
         }
 #endif
     }
+#if PLAYLOOP_BTA
+    if (!bootguard.pending) g_caps("ANY KEY: RESTART", 8, 232, 1, C_PAPER);
+#endif
     lcd_full = 1;
     lcd_flush();
 #if PLAYLOOP_BTA
     {
-        int k;
-        for (k = 0; k < 8; k++) { fm1_wdt_feed(); fm1_delay_ms(1000); }   /* (time for a photo) */
+        uint32_t row, col;
+        for (col = 0; col < FM1_NCOL; col++)
+            for (fault_keys[col] = 0, row = 1; row < 5u; row++)
+                if (FM1_KEYMAP[row][col] >= 0) fault_keys[col] |= (uint8_t)(1u << row);
+    }
+    {   /* it stays until a key or button goes down (not in the first 2 s; one held since before must be let go first),
+         * 30 minutes at most; a crash before the first screen: 8 s, as there may be no keys yet */
+        uint8_t was[FM1_NCOL], now;
+        uint32_t t, p, hit = 0, lim = bootguard.pending ? 400u : 90000u;
+        for (p = 0; p < FM1_NCOL; p++) was[p] = 0xFF;
+        for (t = 0; t < lim && hit < 2u; t++) {
+            uint32_t any = 0;
+            fm1_wdt_feed();
+            fm1_delay_ms(20);
+            if (bootguard.pending) continue;
+            fm1_input_scan();
+            for (p = 0; p < FM1_NCOL; p++) {
+                now = (uint8_t)(fm1_in.raw[p] & fault_keys[p]);
+                if (t < 100u) was[p] = now;
+                else { any |= now & (uint32_t)~was[p]; was[p] &= now; }
+            }
+            hit = any ? hit + 1u : 0u;
+        }
     }
 #else
     fm1_delay_ms(3000);
@@ -1309,6 +1337,19 @@ void fm1_cstart(void)
     fm1_cpu1_stop();                             /* a second core left running by another firmware */
     fm1_time_init();
     fm1_reset_reason();
+#if PLAYLOOP_BTA || PLAYLOOP_LINK
+    /* M-VAVE's own supplies before anything loads them, as fm1-base does (fm1_sys.h): the boot loader leaves the core
+     * and the RAM at 1.26 V, and with the radio on, reads came back one bit off now and then (a return, a vector):
+     * the crashes. 1.38 V, its regulator at 1.60 V, then the rest of the stock power setup */
+    {
+        uint32_t k;
+        for (k = 0; k < 3u && !(fm1_vdc14() == 7u && fm1_sysvdd() == 15u); k++) {
+            fm1_vdc14_raise(7);
+            fm1_sysvdd_raise(15);
+        }
+        (void)fm1_power_stock();
+    }
+#endif
 #ifdef PL_DIAG
     fm1_wdt_arm(0x0F);                           /* 32 s: time to read the screen */
 #else
