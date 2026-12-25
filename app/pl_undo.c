@@ -8,7 +8,11 @@
 #include "pl_port.h"
 #include "pl_gfx.h"
 
+#ifdef PL_LINK
+#define UN 2                             /* (the Link build: the radio's memory leaves room for two) */
+#else
 #define UN 4
+#endif
 #define RUN_MS 400u                      /* edits this close on one target are one step */
 #define SETTLE_MS 60u
 
