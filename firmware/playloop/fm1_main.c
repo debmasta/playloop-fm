@@ -1174,8 +1174,8 @@ static void fm1_fault(const fm1_crash_t *c)  /* a fault: the record survives, th
 #if !PLAYLOOP_BTA
 #define gb_calm_on() 0
 #endif
-    /* B6: this fork's sixth 2.6.1; V: the supplies' levels as they are now (VDC14, SYSVDD: 7.15 is the stock) */
-    g_fmt(b, sizeof b, "V%d B6 %d.%d%s", (int)c->vec, (int)fm1_vdc14(), (int)fm1_sysvdd(), gb_calm_on() ? " SV" : "");
+    /* B7: this fork's seventh 2.6.1; V: the supplies' levels as they are now (VDC14, SYSVDD: 7.15 is the stock) */
+    g_fmt(b, sizeof b, "V%d B7 %d.%d%s", (int)c->vec, (int)fm1_vdc14(), (int)fm1_sysvdd(), gb_calm_on() ? " SV" : "");
     g_caps(b, 8, 40, 2, C_PAPER);
     {
         static const char H[] = "0123456789ABCDEF";
@@ -1262,7 +1262,7 @@ static void bbox_show(void)
     g_clear(C_INK);
     g_caps("IT STOPPED", 8, 8, 3, C_PAPER);
     g_caps((r & 4u) ? "FROZEN: WATCHDOG" : "SUPPLY TOO LOW", 8, 44, 2, C_PAPER);
-    g_fmt(b, sizeof b, "B6 RST %d.%d", (int)r, (int)(fm1_boot.rst_src & 0xFFFFu));
+    g_fmt(b, sizeof b, "B7 RST %d.%d", (int)r, (int)(fm1_boot.rst_src & 0xFFFFu));
     g_caps(b, 8, 72, 2, C_PAPER);
     g_fmt(b, sizeof b, "STAGE %d ENC %d", (int)bbox.stage, (int)bbox.enc);
     g_caps(b, 8, 96, 2, C_PAPER);
@@ -1410,6 +1410,7 @@ static void pl_fm1_main(void)
             if (mir_fast) mir_pump(m);           /* the picture as it was drawn */
         } else {
             seq_schedule(0);
+            seq_fx_run();
             mir_pump(m);
         }
     }

@@ -1,0 +1,37 @@
+# PlayLoop FM BT: REC keeps the mix's effects as they are played (short taps, off the grid), not by the step; those on the notes
+# (ROLL) by the step as before; the song keeps the times
+wait 5000
+tap FX
+wait 300
+fxlog 1
+tap PLAY
+wait 137
+tap REC
+wait 200
+down w12
+wait 34
+up w12
+wait 230
+down w11
+wait 51
+up w11
+wait 85
+down w12
+wait 260
+up w12
+wait 100
+down w2
+wait 40
+up w2
+wait 60
+tap REC
+lane
+subs
+echo --- played back
+wait 4000
+songtrip
+subs
+wait 2100
+tap PLAY
+wait 300
+subs

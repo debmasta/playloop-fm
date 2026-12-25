@@ -6,7 +6,8 @@
 #include "pl_port.h"
 #include "pl_gfx.h"
 
-static void fxq_push(uint32_t t, uint32_t bits);
+static void fxq_push(uint32_t t, uint32_t bits, uint32_t m, uint32_t inst);
+static uint32_t fx_own;                  /* free effects an LFO or ALGORITHM plays at the last scheduled step (amount theirs) */
 
 song_t S PL_POOL;
 uint8_t *pl_song_mem(uint32_t *n) { *n = sizeof S; return (uint8_t *)&S; }   /* (the update's boot: free RAM) */
@@ -165,6 +166,7 @@ int fx_note_idx(int k)
     default: return -1;
     }
 }
+int fx_free(int k) { return FXDEF[k].eng != 0u || k == FX_FILTER; }
 int fx_for(int k, int trk)
 {
     int j = fx_note_idx(k);
@@ -805,7 +807,8 @@ void seq_toggle(void) { if (Q.playing) seq_stop(); else seq_start(); }
 static void tick(uint32_t t)
 {
     pattern_t *pat;
-    int bpos, live, mode, anchor = 0, rep_len, ratchet, skip = 0, i, k, lane_first;
+    int bpos, live, live_n = 0, mode, anchor = 0, rep_len, ratchet, skip = 0, i, k, lane_first;
+    uint32_t lane_m;
     uint32_t sw;
     uint32_t bits = 0;
     float dur;
@@ -857,42 +860,50 @@ static void tick(uint32_t t)
         bpos = (int)((lane_t / ld) % ll);
         lane_first = lane_t % ld == 0u;
         lane_shown = bpos;
+        lane_m = (uint32_t)Q.cur_slot << 16 | (uint32_t)bpos << 8 | (lane_t % ld) << 4 | (pat->fx_div & 3u);
         lane_t++;
     }
 #define FX_HELD(k) (Q.fx_live[k] || ((Q.fx_tap >> (k)) & 1u))   /* held, or tapped since the last step */
-    for (k = 0, live = 0; k < NFX; k++) live |= FX_HELD(k);
+    for (k = 0, live = 0; k < NFX; k++) { live |= FX_HELD(k); if (!fx_free(k)) live_n |= FX_HELD(k); }
     if (Q.rec_arm) {
         if (Q.erasing) {
             if (pat->fx[bpos].mask) Q.lane_pop[bpos] = 0;
             pat->fx[bpos].mask = 0; pat->fx[bpos].sc = 0;
-        } else if (live) {
+        } else if (live_n) {                        /* those on the notes, by the step (the mix's: rec_free) */
             fxstep_t *e = &pat->fx[bpos];
-            if (lane_first) { e->mask = 0; e->sc = 0; }
+            if (lane_first)
+                for (k = 0; k < NFX; k++)
+                    if (!fx_free(k)) {
+                        int j = fx_note_idx(k);
+                        e->mask &= ~(1u << k);
+                        if (j >= 0) e->sc &= ~(15u << (4 * NX_NIB(j)));
+                    }
             for (k = 0; k < NFX; k++)
-                if (FX_HELD(k)) {
+                if (FX_HELD(k) && fx_free(k)) {
+                } else if (FX_HELD(k)) {
                     int j = fx_note_idx(k);
+                    if (!FX_HELD(k ^ 16)) e->mask &= ~(1u << (k ^ 16));   /* (one amount a key) */
                     e->mask |= 1u << k;
                     e->amt[FXA(k)] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
-                    if (j >= 0) {                     /* (FILTER and CRUSH share a nibble: every track if either is) */
-                        int b = 4 * NX_NIB(j);
-                        uint32_t old = (e->sc >> b) & 15u, v = fx_sc[j] & 15u;
-                        if (j == NX_CRUSH && ((e->mask >> FX_FILTER) & 1u)) v = (!old || !v) ? 0u : (old | v);
-                        e->sc = (e->sc & ~(15u << b)) | (v << b);
-                    }
+                    e->sub[FXA(k)] = 0;
+                    if (j >= 0) e->sc = (e->sc & ~(15u << (4 * NX_NIB(j)))) | (uint32_t)(fx_sc[j] & 15u) << (4 * NX_NIB(j));
                 } else if (k == algo_k) {          /* ALGORITHM turned up: recorded as a held one is (2.5.5) */
                     e->mask |= 1u << k;
                     e->amt[FXA(k)] = (uint8_t)(algo_a * 255.0f + 0.5f);
+                    e->sub[FXA(k)] = 0;
                 }
             Q.lane_pop[bpos] = 0;
         } else if (algo_k >= 0) {                   /* only ALGORITHM: into the lane, beside what is there */
             fxstep_t *e = &pat->fx[bpos];
             e->mask |= 1u << algo_k;
             e->amt[FXA(algo_k)] = (uint8_t)(algo_a * 255.0f + 0.5f);
+            e->sub[FXA(algo_k)] = 0;
             Q.lane_pop[bpos] = 0;
         }
     }
+    fx_own = 0;
     for (k = 0; k < NFX; k++) {
-        int on;
+        int on, own = 0;
         float a;
         if (live) { on = FX_HELD(k); a = S.fxamt[k]; }
         else {
@@ -901,26 +912,29 @@ static void tick(uint32_t t)
         }
         {   /* its track scope: held, as punched in; recorded, as the lane has it; else (an LFO) all */
             int j = fx_note_idx(k);
-            if (j >= 0) fx_esc[j] = (uint8_t)(FX_HELD(k) ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * NX_NIB(j))) & 15u : 0u);
+            if (j >= 0 && !fx_free(k)) fx_esc[j] = (uint8_t)(FX_HELD(k) ? fx_sc[j] : on ? (pat->fx[bpos].sc >> (4 * NX_NIB(j))) & 15u : 0u);
         }
         if (k < NFXA && !FX_HELD(k) && lfo_step_fx(k, (float)Q.tick_count, &a)) {   /* an LFO switches it */
             int j = fx_note_idx(k);
-            on = 1;
+            on = own = 1;
             if (j >= 0) fx_esc[j] = 0;
         }
         if (!FX_HELD(k) && k == algo_k) {          /* ALGORITHM on it: over the lane and LFOs (2.5.5) */
             int j = fx_note_idx(k);
-            on = 1; a = algo_a;
+            on = own = 1; a = algo_a;
             if (j >= 0) fx_esc[j] = 0;
         }
         Q.fx_on[k] = (uint8_t)on;
-        Q.fx_use[k] = a;
-        if (on) bits |= 1u << k;
+        if (own && fx_free(k)) fx_own |= 1u << k;
+        if (!fx_free(k) || own) {                  /* (the mix's from the lane or a hand: at their time, lane_now) */
+            Q.fx_use[k] = a;
+            if (on) bits |= 1u << k;
+        }
     }
     for (k = 0; k < NFX; k++) if (Q.fx_live[k]) Q.fx_tap &= ~(1u << k);
     Q.fx_tap_out = Q.fx_tap; Q.fx_tap_end = t; Q.fx_tap = 0;   /* (the taps: had their step, heard until it starts) */
 #undef FX_HELD
-    fxq_push(t, bits);
+    fxq_push(t, bits, lane_m, Q.tick_count - ((lane_m >> 4) & 15u));
 
     /* 1 = roll, 2 = repeat, 3 = half; the real position keeps running underneath */
     mode = Q.fx_on[FX_ROLL] ? 1 : Q.fx_on[FX_REP] ? 2 : Q.fx_on[FX_HALF] ? 3 : 0;
@@ -1147,37 +1161,140 @@ void seq_schedule(uint32_t extra)
 /* recorded fx are scheduled ahead like notes; this queue releases them at their time */
 static uint32_t fxq_t[32];
 static uint32_t fxq_b[32];
+static uint32_t fxq_m[32] PL_POOL, fxq_i[32] PL_POOL;   /* the lane's place: slot, step, 16th in it, clock; and which pass */
 static uint8_t fxq_ok[32];
 static int fxq_head;
 static uint32_t fxq_due_t;
-static uint32_t fxq_due;
+static uint32_t fxq_due, fxq_due_m, fxq_due_i;
 static int fxq_has;
 
-static void fxq_push(uint32_t t, uint32_t bits)
+static void fxq_push(uint32_t t, uint32_t bits, uint32_t m, uint32_t inst)
 {
     fxq_head = (fxq_head + 1) & 31;
     fxq_t[fxq_head] = t;
     fxq_b[fxq_head] = bits;
+    fxq_m[fxq_head] = m;
+    fxq_i[fxq_head] = inst;
     fxq_ok[fxq_head] = 1;
 }
 
 static float lfo_amt[4] PL_POOL;                /* FILTER CRUSH FUZZ RING as an LFO sets them now, -1: not */
 static float fx_now(int k, int j) { return lfo_amt[j] >= 0.0f ? fx_value_of(k, lfo_amt[j]) : fx_value(k); }
 
-void seq_apply_fx(void)
+/* ---- the effects on the mix, as they were held (PlayLoop FM BT): the lane keeps when in a step each began and ended */
+static uint32_t rec_i[NFXA] PL_POOL;     /* the pass of the step each key was last written in, + 1 */
+static uint32_t lane_was, lane_was_t;
+
+static void fxq_find(void)               /* the step sounding now */
 {
     uint32_t now = eng_now();
-    uint32_t bits;
     int n;
     for (n = 0; n < 32; n++) {
         uint32_t t = fxq_t[n];
         if (!fxq_ok[n]) continue;
         if ((int32_t)(t - now) <= 0 && (!fxq_has || (int32_t)(t - fxq_due_t) > 0)) {
-            fxq_due_t = t; fxq_due = fxq_b[n]; fxq_has = 1;
+            fxq_due_t = t; fxq_due = fxq_b[n]; fxq_due_m = fxq_m[n]; fxq_due_i = fxq_i[n]; fxq_has = 1;
         }
     }
-    if (!Q.playing) { fxq_due = 0; fxq_has = 0; pl_memset(fxq_ok, 0, sizeof fxq_ok); }
-    bits = Q.live_bits ? Q.live_bits : fxq_due;
+    if (!Q.playing) { fxq_due = 0; fxq_has = 0; pl_memset(fxq_ok, 0, sizeof fxq_ok); pl_memset(rec_i, 0, sizeof rec_i); }
+}
+
+static float lane_f;                     /* (the same, unrounded) */
+static fxstep_t *lane_at(int *sub)       /* the lane's step sounding now, and where in it (0..15) */
+{
+    float dur = seq_step_samples();
+    float f, d = (float)(1u << (fxq_due_m & 3u));
+    if (!Q.playing || !fxq_has || dur < 1.0f) return 0;
+    f = pl_clampf((float)(int32_t)(eng_now() - fxq_due_t) * 16.0f / dur, 0.0f, 15.99f);
+    lane_f = ((float)((fxq_due_m >> 4) & 15u) * 16.0f + f) / d;
+    *sub = (int)lane_f;
+    return &S.pat[(fxq_due_m >> 16) % SLOTS].fx[(fxq_due_m >> 8) % STEPS];
+}
+
+static void rec_free(void)               /* REC: the mix's effects held now, into the lane where it sounds */
+{
+    static uint32_t was;                 /* held at the last call, and the step it was in */
+    static fxstep_t *was_e;
+    int k, sub = 0, near;
+    uint32_t held = 0, on;
+    fxstep_t *e = 0;
+    if (Q.rec_arm && !Q.erasing && (e = lane_at(&sub)) != 0)
+        for (k = 0; k < NFX; k++) if (Q.fx_live[k] && fx_free(k)) held |= 1u << k;
+    on = held & was;
+    was = held;
+    if (!held) return;
+    near = (int)(lane_f + 0.5f);
+    for (k = 0; k < NFX; k++) {
+        int a = FXA(k), j = fx_note_idx(k), s, n;
+        if (!fx_free(k)) continue;
+        s = SUB_S(e->sub[a]); n = SUB_E(e->sub[a]);
+        if (!((held >> k) & 1u)) {       /* what was there is not heard under a hand: it ends (or begins again) here */
+            if (!((e->mask >> k) & 1u) || ((held >> (k ^ 16)) & 1u) || sub < s || sub >= n) continue;
+            if (sub == s) s = sub + 1; else n = sub;
+            if (s >= n) e->mask &= ~(1u << k); else e->sub[a] = SUB_SET(s, n);
+            continue;
+        }
+        if (rec_i[a] != fxq_due_i + 1u || !((e->mask >> k) & 1u)) {   /* its first moment in this step */
+            s = near > 15 ? 15 : near;
+            if ((on >> k) & 1u) {        /* held on from the step before: no gap between them */
+                s = 0;
+                if (was_e && was_e != e) was_e->sub[a] = SUB_SET(SUB_S(was_e->sub[a]), 16);
+            }
+            n = s + 1;
+        }
+        if (near > n) n = near;
+        rec_i[a] = fxq_due_i + 1u;
+        if (!Q.fx_live[k ^ 16]) e->mask &= ~(1u << (k ^ 16));   /* (one amount and time a key) */
+        e->mask |= 1u << k;
+        e->sub[a] = SUB_SET(s, n);
+        e->amt[a] = (uint8_t)(S.fxamt[k] * 255.0f + 0.5f);
+        if (j >= 0) {                    /* (FILTER and CRUSH share a nibble: every track if either is) */
+            int b = 4 * NX_NIB(j);
+            uint32_t old = (e->sc >> b) & 15u, v = fx_sc[j] & 15u;
+            if ((e->mask >> (j == NX_CRUSH ? FX_FILTER : FX_CRUSH)) & 1u) v = (!old || !v) ? 0u : (old | v);
+            e->sc = (e->sc & ~(15u << b)) | (v << b);
+        }
+    }
+    was_e = e;
+    Q.lane_pop[(fxq_due_m >> 8) % STEPS] = 0;
+}
+
+static uint32_t lane_now(void)           /* the mix's effects the lane plays at this moment, with their amounts */
+{
+    uint32_t m = 0;
+    int k, sub = 0;
+    fxstep_t *e = lane_at(&sub);
+    if (!e) return 0;
+    for (k = 0; k < NFX; k++) {
+        int j = fx_note_idx(k), on;
+        if (!fx_free(k)) continue;
+        on = ((e->mask >> k) & 1u) && sub >= SUB_S(e->sub[FXA(k)]) && sub < SUB_E(e->sub[FXA(k)]);
+        if (Q.fx_live[k]) { if (j >= 0) fx_esc[j] = fx_sc[j]; continue; }
+        if (((fx_own >> k) & 1u) || k == algo_k) continue;
+        if (on && j >= 0) fx_esc[j] = (uint8_t)((e->sc >> (4 * NX_NIB(j))) & 15u);
+        Q.fx_use[k] = on ? e->amt[FXA(k)] / 255.0f : S.fxamt[k];
+        if (on) m |= 1u << k;
+    }
+    return m;
+}
+
+void seq_fx_run(void)
+{
+    if (!Q.playing) return;
+    fxq_find();
+    rec_free();
+    if (lane_now() != lane_was || fxq_due_t != lane_was_t) seq_apply_fx();
+}
+
+void seq_apply_fx(void)
+{
+    uint32_t bits;
+    int n;
+    fxq_find();
+    rec_free();
+    lane_was = lane_now();
+    lane_was_t = fxq_due_t;
+    bits = Q.live_bits ? Q.live_bits : fxq_due | lane_was;
     if (algo_k >= 0) bits |= 1u << algo_k;   /* ALGORITHM: at once, also while stopped */
     {   /* the LFOs that sweep an effect on the mix: now, not by the step (a hand on it wins) */
         static const uint8_t SW[4] = {FX_FILTER, FX_CRUSH, FX_FUZZ, FX_RING};

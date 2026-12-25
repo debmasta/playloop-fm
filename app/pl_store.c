@@ -225,6 +225,14 @@ static void put_fx_b(wbuf_t *w, const pattern_t *p)   /* a pattern's bank B lane
     }
 }
 
+static uint32_t sub_keys(const fxstep_t *e)     /* a lane step's keys not on for the whole step */
+{
+    uint32_t m = 0;
+    int k;
+    for (k = 0; k < NFXA; k++) if (e->sub[k] && (((e->mask >> k) | (e->mask >> (k + 16))) & 1u)) m |= 1u << k;
+    return m;
+}
+
 int store_song_encode(uint8_t *buf, int cap)
 {
     wbuf_t w = {buf, 0, cap, 0};
@@ -299,6 +307,23 @@ int store_song_encode(uint8_t *buf, int cap)
         for (s2 = 0; s2 < STEPS; s2++) if (S.pat[n].fx[s2].sc) sm |= (uint16_t)(1u << s2);
         w16(&w, sm);
         for (s2 = 0; s2 < STEPS; s2++) if ((sm >> s2) & 1u) { w16(&w, (int)(S.pat[n].fx[s2].sc & 0xFFFFu)); w16(&w, (int)(S.pat[n].fx[s2].sc >> 16)); }
+    }
+    if (!w.bad) {                                  /* when in their steps the mix's effects are on (others stop before: whole
+                                                    * steps). No room for it: the song without it, never no song */
+        int keep = w.n;
+        w8(&w, 'U');
+        for (n = 0; n < SLOTS; n++) if ((used >> n) & 1u) {
+            int s2;
+            uint16_t sm = 0;
+            for (s2 = 0; s2 < STEPS; s2++) if (sub_keys(&S.pat[n].fx[s2])) sm |= (uint16_t)(1u << s2);
+            w16(&w, sm);
+            for (s2 = 0; s2 < STEPS; s2++) if ((sm >> s2) & 1u) {
+                uint32_t km = sub_keys(&S.pat[n].fx[s2]);
+                w16(&w, (int)km);
+                for (k = 0; k < NFXA; k++) if ((km >> k) & 1u) w8(&w, S.pat[n].fx[s2].sub[k]);
+            }
+        }
+        if (w.bad) { w.bad = 0; w.n = keep; }
     }
     return w.bad ? -1 : w.n;
 }
@@ -472,6 +497,20 @@ int store_song_decode(const uint8_t *buf, int len)
                         for (s2 = 0; s2 < STEPS; s2++) if ((sm >> s2) & 1u) {
                             uint32_t lo = (uint16_t)r16(&r);
                             S.pat[n].fx[s2].sc = lo | ((uint32_t)(uint16_t)r16(&r) << 16);
+                        }
+                    }
+                    if (!r.bad && r.at < len && buf[r.at] == 'U') {
+                        r.at++;
+                        for (n = 0; n < SLOTS && !r.bad; n++) if ((used >> n) & 1u) {
+                            int s2;
+                            uint16_t sm = (uint16_t)r16(&r);
+                            for (s2 = 0; s2 < STEPS && !r.bad; s2++) if ((sm >> s2) & 1u) {
+                                uint16_t km = (uint16_t)r16(&r);
+                                for (k = 0; k < NFXA; k++) if ((km >> k) & 1u) {
+                                    int v = r8(&r);
+                                    S.pat[n].fx[s2].sub[k] = (uint8_t)(SUB_S(v) < SUB_E(v) ? v : 0);
+                                }
+                            }
                         }
                     }
                 }

@@ -1985,6 +1985,7 @@ rest:
         static uint32_t was;
         uint32_t held = 0;
         for (i = 0; i < NFX; i++) if (Q.fx_live[i]) held |= 1u << i;
+        for (i = 0; i < NFX; i++) if (fx_free(i)) was |= 1u << i;   /* (the mix's effects: as short as they are played) */
         if (Q.playing) Q.fx_tap |= held & ~was; else Q.fx_tap = Q.fx_tap_out = 0;
         was = held;
         if ((int32_t)(eng_now() - Q.fx_tap_end) >= 0) Q.fx_tap_out = 0;

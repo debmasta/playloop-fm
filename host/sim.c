@@ -219,6 +219,8 @@ static pl_input_t in;
 static uint32_t ms;
 static FILE *wavf;
 static long wav_frames;
+static int fx_log;                          /* fxlog 1: each change of the effects heard, and when */
+static uint32_t fx_log_was;
 static char outdir[256] = ".";
 
 static void wav_begin(const char *fn)
@@ -261,6 +263,8 @@ static void run_ms(uint32_t dt)
         while (audio_acc >= 128.0) {
             audio_acc -= 128.0;
             pl_app_audio(L, R, 128);
+            seq_fx_run();                         /* (the device's loop does between frames) */
+            if (fx_log && Q.shown_bits != fx_log_was) { printf("fx %08x at %.1f ms\n", Q.shown_bits, (double)eng_now() * 1000.0 / SR); fx_log_was = Q.shown_bits; }
             if (stems_watch) {                    /* the stems' peaks (STEMS), and the sum against the bus */
                 int c, j;
                 for (c = 0; c < 4; c++) for (j = 0; j < 128; j++) {
@@ -669,6 +673,8 @@ int main(int argc, char **argv)
             int tx, ty; printf("touchmap\n");
             for (ty = 0; ty < 240; ty++) { for (tx = 0; tx < 240; tx++) { uint32_t kb = ui_touch_keys(tx, ty); int kbit = -1; while (kb) { kbit++; kb >>= 1; } printf("%d ", kbit); } printf("\n"); }
         }
+        else if (!strcmp(cmd, "fxlog")) fx_log = atoi(a);
+        else if (!strcmp(cmd, "subs")) { int fk, st; printf("subs"); for (st = 0; st < STEPS; st++) for (fk = 0; fk < NFX; fk++) if ((S.pat[Q.cur_slot].fx[st].mask >> fk) & 1u) { int v = S.pat[Q.cur_slot].fx[st].sub[FXA(fk)]; printf(" %d:%s[%d-%d]", st + 1, FXDEF[fk].name, SUB_S(v), SUB_E(v)); } printf("\n"); }
         else if (!strcmp(cmd, "fxlive")) { int k; printf("fxlive"); for (k = 0; k < NFX; k++) if (Q.fx_live[k]) printf(" %d", k + 1); printf("\n"); }   /* the punch-ins held now */
         else if (!strcmp(cmd, "ev")) {      /* evolve: the changes in force, per track, and the die */
             int t, k, c[NTRK] = {0};

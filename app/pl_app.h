@@ -76,7 +76,13 @@ enum { NX_REP, NX_ROLL, NX_HALF, NX_SKIP, NX_FM, NX_PITCH, NX_MORPH, NX_FILTER, 
 int fx_note_idx(int k);                  /* -> NX_*, -1: not one of them */
 int fx_for(int k, int trk);              /* the punch-in plays on this track now */
 extern uint8_t fx_sc[NNX], fx_esc[NNX];   /* their track scopes: held now, at this step (0: all; pool: RAM is short) */
-typedef struct { uint32_t mask; uint8_t amt[NFXA]; uint32_t sc; } fxstep_t;   /* a recorded lane step: amounts 0..255 */
+/* a recorded lane step: amounts 0..255; sub: when in the step each key's effect is on (PlayLoop FM BT), in 16ths of the
+ * step: its start in the high nibble, 16 - its end in the low one (0: the whole step, as before) */
+typedef struct { uint32_t mask; uint8_t amt[NFXA]; uint32_t sc; uint8_t sub[NFXA]; } fxstep_t;
+#define SUB_S(v) ((v) >> 4)
+#define SUB_E(v) (16 - ((v) & 15))
+#define SUB_SET(s, e) ((uint8_t)((s) << 4 | (16 - (e))))
+int fx_free(int k);                      /* an effect on the mix: recorded and played as it is held, not by the step */
 
 typedef struct {
     track_t t[NTRK];
@@ -248,6 +254,7 @@ void seq_stop(void);
 void seq_toggle(void);
 void seq_schedule(uint32_t extra);       /* call often: schedules notes up to Q.look ahead */
 extern uint32_t seq_stop_at;             /* stop the sequencer at this 16th (the browser's WAV), 0 never */
+void seq_fx_run(void);                   /* call often: the lane's effects on and off on time, REC's written */
 void seq_apply_fx(void);                 /* live / recorded fx to the engine, every frame */
 float seq_step_samples(void);
 /* an outside MIDI clock (Sync FOLLOW, BT FOLLOW; the platform's main loop hands in F8 FA FB FC with their time) */

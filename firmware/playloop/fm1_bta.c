@@ -31,7 +31,7 @@
 #define BTI_RING 12u
 #define BA_ATTR IN_POOL
 #define SY_TPS_Q8 (24000000u * 256u / 44100u)   /* TIMER4 ticks a sample, Q8 (bt_acl.c's latency figure) */
-#define BTA_REV "BTA6"
+#define BTA_REV "BTA7"
 #include <stdint.h>
 static volatile uint8_t gb_calm_f;              /* a save runs (gb_calm) */
 #define BA_ENC_IN() do { __asm__ volatile("cli" ::: "memory"); bbox.enc = 1; } while (0)   /* (bt_acl.c: around the encoder) */
