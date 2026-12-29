@@ -24,7 +24,12 @@
  *   'E' sec crc32                its end             -> 'e' sec 1 (written / kept), 0 (bad: again), 2 (flash fault)
  *   'C'                          all sent            -> 'c' 1, then the kept sectors written and a reset ('c' 0: some
  *                                                       kept sector is missing)
- * FM-1 -> page, by itself: 'q' (cancelled on the FM-1). */
+ * FM-1 -> page, by itself: 'q' (cancelled on the FM-1).
+ *
+ * The memory kept and put back (the page MEMOIRE; 'h' says so: its eighth byte 1). Sector numbers from 0x93 on are the
+ * flash's own (offset / 4096): what the firmwares keep there, [0x93000, 0xE0000) and [0xE5000, 0xFF000), whichever
+ * wrote it. 'T' takes them; 'G' .. 'C' write them as they do the app's (each at once, checked); and
+ *   'R' sec                      a sector asked      -> 'r' sec off_lo off_hi data, until its 4096 bytes are out */
 #define BLE_RAW_PIPE 1
 #define BLE_LL_TX_RING 512u
 #include "upd_cfg.h"                           /* the firmware's: BLE_DEVICE_NAME */
@@ -94,12 +99,18 @@ static uint8_t slot_of[UPD_SECS];              /* a kept sector -> its slot + 1 
 static uint8_t sec_of[UPD_SLOTS_MAX], ok_of[UPD_SLOTS_MAX];
 static uint8_t live_sec = 0xFFu;               /* the sector coming into the last slot (at or past protect) */
 static uint8_t streaming, ask;
+static uint8_t mem_sec;                        /* 'R': the sector going out, from the last slot, and how far it is */
+static volatile uint16_t mem_o = 4096u;
+static uint8_t *slot(uint32_t s);
+#define MEM_OK(s) (((s) >= 0x93u && (s) < 0xE0u) || ((s) >= 0xE5u && (s) < 0xFFu))
+#define SEC_OK(s) ((s) < UPD_SECS || MEM_OK(s))
+#define SEC_OFF(s) ((s) < UPD_SECS ? UPD_LO + (s) * 4096u : (s) * 4096u)
 
 /* ---- the stack's hooks */
 BLE_API int ble_app_midi_peek(uint32_t *pkt, uint32_t *t_ms) { (void)pkt, (void)t_ms; return 0; }
 BLE_API void ble_app_midi_pop(void) {}
 BLE_API void ble_app_midi_in(uint32_t pkt, uint16_t ts, uint16_t last_ts) { (void)pkt, (void)ts, (void)last_ts; }
-BLE_API void ble_app_state(void) { info.link = (uint8_t)ble_connected(); }
+BLE_API void ble_app_state(void) { info.link = (uint8_t)ble_connected(); if (!info.link) mem_o = 4096u; }
 
 BLE_API void ble_app_raw_in(const uint8_t *p, uint16_t n)
 {
@@ -115,7 +126,18 @@ BLE_API void ble_app_raw_in(const uint8_t *p, uint16_t n)
 BLE_API uint16_t ble_app_raw_out(uint8_t *p, uint16_t cap)
 {
     uint32_t r = tx_r, n, i;
-    if (r == tx_w) return 0;
+    if (r == tx_w) {                           /* (nothing to answer: the sector asked, a piece a notification) */
+        uint32_t o = mem_o;
+        const uint8_t *s;
+        if (o >= 4096u || cap < 5u) return 0;
+        n = cap - 4u;
+        if (n > 4096u - o) n = 4096u - o;
+        s = slot(info.slots - 1u) + o;
+        p[0] = 'r'; p[1] = mem_sec; p[2] = (uint8_t)o; p[3] = (uint8_t)(o >> 8);
+        for (i = 0; i < n; i++) p[4u + i] = s[i];
+        mem_o = (uint16_t)(o + n);
+        return (uint16_t)(4u + n);
+    }
     n = tx_len[r % TXN];
     if (n > cap) n = cap;
     for (i = 0; i < n; i++) p[i] = tx[r % TXN][i];
@@ -152,13 +174,13 @@ static uint32_t crc32(uint32_t c, const uint8_t *p, uint32_t n)
 static inline uint32_t irq_off(void) { __asm__ volatile("cli" ::: "memory"); return 0; }
 static inline void irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
 
-static uint32_t flash_crc(uint32_t sec)        /* a sector of the app area as it is (raw: encrypted) */
+static uint32_t flash_crc(uint32_t sec)        /* a sector as it is (the app area's raw: encrypted) */
 {
     uint8_t *b = rx + UPD_RING;                /* (scratch: 256 bytes) */
     uint32_t c = 0xFFFFFFFFu, o;
     for (o = 0; o < 4096u; o += 256u) {
         irq_off();
-        (void)hw.read(UPD_LO + sec * 4096u + o, b, 256u);
+        (void)hw.read(SEC_OFF(sec) + o, b, 256u);
         irq_on();
         c = crc32(c, b, 256u);
     }
@@ -183,7 +205,7 @@ static uint8_t *slot(uint32_t s)
 static int write_now(uint32_t sec, const uint8_t *src)   /* one sector at or past protect: 0 written and read back */
 {
     uint8_t *chk = rx + UPD_RING;
-    uint32_t off = UPD_LO + sec * 4096u, took, p, i, tries;
+    uint32_t off = SEC_OFF(sec), took, p, i, tries;
     for (tries = 0; tries < 3u; tries++) {
         int bad = 0;
         fm1_wdt_feed();
@@ -215,8 +237,8 @@ static void frame(const uint8_t *p, uint32_t n)
     case 'H': {
         uint16_t m = ble_att_mtu();
         r[0] = 'h'; r[1] = 2; r[2] = (uint8_t)info.slots; r[3] = (uint8_t)m; r[4] = (uint8_t)(m >> 8);
-        r[5] = (uint8_t)info.protect; r[6] = streaming;
-        send(r, 7);
+        r[5] = (uint8_t)info.protect; r[6] = streaming; r[7] = 1;   /* (the memory too) */
+        send(r, 8);
         return;
     }
     case 'T': {
@@ -225,7 +247,7 @@ static void frame(const uint8_t *p, uint32_t n)
         cnt = p[2];
         if (room > 15u) room = 15u;
         if (cnt > room) cnt = room;
-        if (sec + cnt > UPD_SECS) cnt = sec < UPD_SECS ? UPD_SECS - sec : 0;
+        for (i = 0; i < cnt; i++) if (!SEC_OK(sec + i)) cnt = i;
         r[0] = 't'; r[1] = (uint8_t)sec; r[2] = (uint8_t)cnt;
         for (i = 0; i < cnt; i++) {
             c = flash_crc(sec + i);
@@ -243,8 +265,23 @@ static void frame(const uint8_t *p, uint32_t n)
         ask = 1;
         info.st = UPD_ASK;
         return;
+    case 'R': {                                /* (never beside an install: the slot is its) */
+        uint8_t *d = slot(info.slots - 1u);
+        uint32_t o;
+        if (!MEM_OK(sec) || streaming) return;
+        mem_o = 4096u;
+        for (o = 0; o < 4096u; o += 256u) {
+            irq_off();
+            (void)hw.read(sec * 4096u + o, d + o, 256u);
+            irq_on();
+        }
+        mem_sec = (uint8_t)sec;
+        __asm__ volatile("" ::: "memory");
+        mem_o = 0;
+        return;
+    }
     case 'B':
-        if (sec >= UPD_SECS || !streaming) return;
+        if (!SEC_OK(sec) || !streaming) return;
         if (sec >= info.protect) { live_sec = (uint8_t)sec; return; }
         if (!slot_of[sec]) {
             if (info.n_staged + 1u >= info.slots) return;
@@ -260,7 +297,7 @@ static void frame(const uint8_t *p, uint32_t n)
     case 'D': {
         uint32_t off, i, s;
         uint8_t *d;
-        if (n < 4u || sec >= UPD_SECS || !streaming) return;
+        if (n < 4u || !SEC_OK(sec) || !streaming) return;
         if (sec >= info.protect) { if (sec != live_sec) return; s = info.slots - 1u; }
         else { if (!slot_of[sec]) return; s = slot_of[sec] - 1u; }
         off = (uint32_t)p[2] | (uint32_t)p[3] << 8;
@@ -272,7 +309,7 @@ static void frame(const uint8_t *p, uint32_t n)
     }
     case 'E': {
         uint32_t want, s, ok;
-        if (n < 6u || sec >= UPD_SECS || !streaming) return;
+        if (n < 6u || !SEC_OK(sec) || !streaming) return;
         want = (uint32_t)p[2] | (uint32_t)p[3] << 8 | (uint32_t)p[4] << 16 | (uint32_t)p[5] << 24;
         r[0] = 'e'; r[1] = (uint8_t)sec;
         if (sec >= info.protect) {
