@@ -56,7 +56,7 @@
 #if PLAYLOOP_BTA || PLAYLOOP_LINK               /* the update over Bluetooth LE (fm1_upd.c) writes the app area, only then */
 static volatile uint8_t fl_app_open;
 #define FL_RANGE_OK(off, n) (FL_STORE_OK(off, n) || FL_XDATA_OK(off, n) || FL_IN(off, n, FL_OTA_LO, FL_OTA_HI) || \
-                             (fl_app_open && FL_IN(off, n, 0x4000u, 0x93000u)))
+                             (fl_app_open && FL_IN(off, n, 0x4000u, 0xFF000u)))
 #endif
 #if PLAYLOOP_LINK
 #define FL_UID 1                     /* the flash's unique ID: the radio's address (fm1_radio.c) */
