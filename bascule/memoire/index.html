@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="theme-color" content="#060607">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow">
+<title>BASCULE · MÉMOIRE</title>
+<style>
+/* The FM-1's memory (what every firmware saves) kept in the phone and put back, over Bluetooth LE: the update screen of
+   the FLY SWITCH BT firmwares (upd_ble.c, 'T' 'R' 'G' 'B' 'D' 'E' 'C'). Nothing leaves the phone. */
+:root { --y: #f5b82e; --g: #7fe0a0; --r: #ff5a4e; --bg: #060607; --pan: #121216; --line: #26262c; --tx: #dddbd4; --dim: #8a8983; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--tx); font: 15px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.top { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); border-left: 6px solid var(--y); }
+.top b { flex: 1; font-size: 22px; letter-spacing: 5px; color: var(--y); } .top a { color: var(--dim); font-size: 12px; }
+button, .file { display: block; background: var(--pan); color: var(--tx); border: 1px solid #36363d; font: inherit; padding: 12px; letter-spacing: 1px; border-radius: 0; text-align: center; }
+button:disabled { opacity: .35; } input[type=file] { display: none; }
+.pane { padding: 14px; } .main { width: 100%; padding: 18px; background: var(--y); color: #000; border-color: var(--y); font-weight: 700; letter-spacing: 2px; }
+#st { margin: 14px 0; padding: 12px; border: 1px solid var(--line); } #st.good { border-color: var(--g); } #st.bad { border-color: var(--r); }
+.pb { height: 12px; background: #1b1b20; margin-top: 10px; } .pb i { display: block; height: 100%; width: 0; background: var(--y); }
+.sec { color: var(--y); letter-spacing: 3px; font-size: 12px; margin: 22px 0 4px; }
+.row { padding: 14px 0; border-bottom: 1px solid var(--line); } .row b { font-weight: 700; } .row small { display: block; color: var(--dim); font-size: 12px; margin-top: 3px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; } .acts button { flex: 1 1 30%; font-size: 13px; padding: 12px 6px; } .arm { background: var(--y); color: #000; border-color: var(--y); } .del.arm { background: var(--r); border-color: var(--r); }
+.zones { flex-basis: 100%; border-left: 3px solid var(--y); padding-left: 10px; } .zones button { width: 100%; margin-top: 6px; text-align: left; } .zones small { margin: 2px 0 4px; }
+ol, .note { color: var(--dim); font-size: 13px; padding-left: 20px; } .note { padding: 0; } .none { color: var(--dim); font-size: 13px; }
+#log { white-space: pre-wrap; font-size: 11px; color: var(--dim); }
+</style></head>
+<body>
+<div class="top"><b>MÉMOIRE</b><a href="../">bascule</a><a href="../../nuage-maj/">maj</a></div>
+<div class="pane">
+<ol>
+  <li>Il faut un de tes firmwares, version du 30 déc. 2026 ou après. Sinon passe d'abord par <a href="../../nuage-maj/" style="color:var(--y)">MAJ</a> : remettre le même firmware par-dessus garde tes saves.</li>
+  <li>Sur le FM-1, enregistre ton morceau, puis va sur l'écran Bluetooth « … UPDATE », le même que pour une mise à jour.</li>
+  <li>Ici : SAUVEGARDER, et le FM-1 dans la liste. Quand c'est fini, HOME sur le FM-1 pour revenir.</li>
+</ol>
+<button class="main" id="save">SAUVEGARDER LE FM-1</button>
+<div id="st"><span id="stT">pas connecté</span><div class="pb"><i id="stB"></i></div></div>
+<div class="sec">MES SAUVEGARDES</div>
+<div id="list"></div>
+<label class="file" style="margin-top:14px">+ OUVRIR UN FICHIER DE SAUVEGARDE<input id="file" type="file"></label>
+<div class="sec">À SAVOIR</div>
+<p class="note">Une sauvegarde prend toute la mémoire du FM-1 : les saves de tous les firmwares à la fois. Elle reste dans ce navigateur ; FICHIER en met une copie dans tes téléchargements, à faire pour ce qui compte. Remettre une sauvegarde efface ce qu'il y a sur le FM-1 à la place (la page en garde une copie avant).</p>
+<div id="log"></div>
+</div>
+<script>
+const SVC = "03b80e5a-ede8-4b33-a751-6ce34ec4c700", CHR = "7772e5db-3868-4112-a1a9-f2669d106bf3";
+const $ = (id) => document.getElementById(id);
+const el = (t, cls, txt) => { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+const ALL = [...range(0x93, 0xE0), ...range(0xE5, 0xFF)];                 // (upd_ble.c MEM_OK; a sector: its offset / 4096)
+const ZONES = [
+  { k: "all", nm: "TOUT", what: "le FM-1 revient exactement comme ce jour-là", secs: ALL },
+  { k: "pl", nm: "PLAYLOOP SEULEMENT", what: "le reste ne bouge pas", secs: [...range(0x93, 0x97), ...range(0xE7, 0xFC)] },
+  { k: "bk", nm: "BREAK KAP SEULEMENT", what: "le reste ne bouge pas", secs: [...range(0x97, 0xE0), 0xFC, 0xFD] },
+];
+let ch = null, dev = null, waiters = [], got = [], busy = false, dropped = false;
+
+function log(s) { $("log").textContent = s + "\n" + $("log").textContent; }
+function st(s, frac, cls) { $("stT").textContent = s; $("st").className = cls || ""; if (frac !== undefined) $("stB").style.width = (100 * frac).toFixed(1) + "%"; }
+
+const T32 = Array.from({ length: 256 }, (_, i) => { let c = i; for (let j = 0; j < 8; j++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function crc32(d) { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = T32[(c ^ d[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+const BLANK = new Uint8Array(4096).fill(0xFF), CBLANK = crc32(BLANK);
+const u32 = (m, o) => (m[o] | m[o + 1] << 8 | m[o + 2] << 16 | m[o + 3] << 24) >>> 0;
+
+/* ---- the backups: {id, date, name, note, data: ALL's sectors in order} in IndexedDB; a file: "FM1MEM1\n", a JSON line, data */
+let dbp = null;
+function db() {
+  return dbp || (dbp = new Promise((ok, ko) => {
+    const r = indexedDB.open("fm1-memoire", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("bak", { keyPath: "id" });
+    r.onsuccess = () => ok(r.result); r.onerror = () => { dbp = null; ko(r.error); };
+  }));
+}
+async function store(mode, f) {
+  const t = (await db()).transaction("bak", mode), r = f(t.objectStore("bak"));
+  return new Promise((ok, ko) => { t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => ko(t.error || new Error("mémoire du téléphone pleine")); });
+}
+const all = async () => (await store("readonly", s => s.getAll())).sort((a, b) => b.date - a.date);
+const part = (b, s) => b.data.subarray(ALL.indexOf(s) * 4096, (ALL.indexOf(s) + 1) * 4096);
+
+/* what is in it, as its firmwares wrote it: PlayLoop's newest index (pl_store.c), BREAK KAP's songs and patterns */
+const has = (d, t) => { const c = [...t].map(x => x.charCodeAt(0)); for (let i = 0; i + 4 <= d.length; i += 4) if (d[i] === c[0] && d[i + 1] === c[1] && d[i + 2] === c[2] && d[i + 3] === c[3]) return i + 1; return 0; };
+function content(b) {
+  const out = [];
+  let best = null;
+  for (const s of [0x93, 0x94]) for (let o = 0; o < 4096; o += 256) {
+    const r = part(b, s).subarray(o, o + 256);
+    if (has(r.subarray(0, 4), "PLIX") && u32(r, 8) === 216 && crc32(r.subarray(16, 232)) === u32(r, 12) && (!best || ((u32(r, 4) - u32(best, 4)) | 0) > 0)) best = r;
+  }
+  if (best) { let n = 0; for (let i = 0; i < 16; i++) if (best[24 + 12 * i]) n++; out.push("PlayLoop : " + n + (n > 1 ? " morceaux" : " morceau")); }
+  let n = 0;
+  for (let i = 0; i < 15; i++) if (has(part(b, 0xA5 + 3 * i).subarray(0, 4), "SNG1")) n++;
+  const pat = has(part(b, 0xDA), "PAT1") || has(part(b, 0xDB), "PAT1");
+  if (n || pat) out.push("BREAK KAP : " + [pat ? "patterns" : "", n ? n + (n > 1 ? " morceaux" : " morceau") : ""].filter(Boolean).join(" + "));
+  return out.length ? out.join(" · ") : "ni PlayLoop ni BREAK KAP reconnus dedans";
+}
+
+/* ---- the link: one write per frame, the FM-1 answers in notifications */
+function wait(type, ms = 8000) {
+  const c = type.charCodeAt(0), i = got.findIndex(m => m[0] === c);
+  if (i >= 0) return Promise.resolve(got.splice(i, 1)[0]);
+  if (dropped) return Promise.reject(new Error("lien coupé"));
+  return new Promise((res, rej) => {
+    const w = { c, res, rej };
+    w.t = setTimeout(() => { waiters = waiters.filter(x => x !== w); rej(new Error("pas de réponse (" + type + ")")); }, ms);
+    waiters.push(w);
+  });
+}
+function fail(why) { waiters.splice(0).forEach(w => { clearTimeout(w.t); w.rej(new Error(why)); }); }
+function onNote(ev) {
+  const v = ev.target.value, m = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+  if (m[0] === 0x71) return fail("annulé sur le FM-1");
+  const i = waiters.findIndex(w => w.c === m[0]);
+  if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.t); w.res(m); } else got.push(m);
+}
+async function send(b) { b = new Uint8Array(b); if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(b); else await ch.writeValue(b); }
+
+async function connect() {
+  if (!navigator.bluetooth) throw new Error("ce navigateur n'a pas le Bluetooth web : Chrome sur Android");
+  st("choisis le FM-1 dans la liste (PLAYLOOP…, BREAK KAP…, NUAGE…, FRASIL… ou JEAN-MICHEL…)", 0);
+  dev = await navigator.bluetooth.requestDevice({ filters: ["NUAGE", "PLAYLOOP", "JEAN", "FRASIL", "BREAK"].map(namePrefix => ({ namePrefix })), optionalServices: [SVC] });
+  dev.addEventListener("gattserverdisconnected", () => { dropped = true; fail("lien coupé"); });
+  st("connexion…"); dropped = false; got = []; waiters = [];
+  const gatt = await dev.gatt.connect();
+  ch = await (await gatt.getPrimaryService(SVC)).getCharacteristic(CHR);
+  ch.addEventListener("characteristicvaluechanged", onNote);
+  await ch.startNotifications();
+  await send([0x48]);
+  const h = await wait("h"), mtu = h[3] | h[4] << 8;
+  if (h.length < 8 || !h[7]) throw new Error("ce firmware ne sait pas encore faire ça : mets d'abord sa dernière version avec la page MAJ (tes saves restent)");
+  log("connecté à " + dev.name + " : MTU " + mtu);
+  return { chunk: Math.min(240, mtu - 7), per: Math.max(1, Math.min(15, Math.floor((mtu - 6) / 4))), resumed: !!h[6] };
+}
+async function table(L, secs) {                                            // the CRC of each sector as it is on the FM-1
+  const t = new Map();
+  for (let i = 0; i < secs.length;) {
+    let n = 1;
+    while (n < L.per && secs[i + n] === secs[i] + n) n++;
+    await send([0x54, secs[i], n]);
+    const m = await wait("t");
+    if (m[1] !== secs[i] || !m[2]) throw new Error("table : réponse bizarre");
+    for (let k = 0; k < m[2]; k++) t.set(secs[i + k], u32(m, 3 + 4 * k));
+    i += m[2];
+    st("on regarde la mémoire… " + i + " / " + secs.length, i / secs.length);
+  }
+  return t;
+}
+async function readSector(s, crc) {
+  let d = new Uint8Array(4096), seen = new Uint8Array(4096), n = 0;         // (a piece that came stays: only the lost ones matter)
+  for (let tries = 0; ; tries++) {
+    got = got.filter(m => m[0] !== 0x72);
+    try {
+      await send([0x52, s]);
+      while (n < 4096) {
+        const m = await wait("r", 3000), o = m[2] | m[3] << 8;
+        if (m[1] !== s || o + m.length - 4 > 4096) continue;
+        d.set(m.subarray(4), o);
+        for (let i = o; i < o + m.length - 4; i++) if (!seen[i]) { seen[i] = 1; n++; }
+        if (o + m.length - 4 === 4096 && n < 4096) break;                   // (a piece lost: again)
+      }
+    } catch (e) { if (dropped || /annulé/.test(e.message)) throw e; }
+    if (n === 4096 && crc32(d) === crc) return d;
+    if (n === 4096) { d = new Uint8Array(4096); seen = new Uint8Array(4096); n = 0; }
+    if (tries >= 4) throw new Error("le secteur " + s.toString(16) + " n'arrive pas entier");
+    log("secteur " + s.toString(16) + " : on redemande");
+  }
+}
+/* the whole memory; what an earlier backup has already (the same CRC) is not read again */
+async function backup(L, note) {
+  const crc = await table(L, ALL), have = new Map([[CBLANK, BLANK]]), data = new Uint8Array(ALL.length * 4096);
+  for (const b of await all()) for (const s of ALL) { const p = part(b, s), c = crc32(p); if (!have.has(c)) have.set(c, p); }
+  const t0 = performance.now(), todo = ALL.filter(s => !have.has(crc.get(s))).length;
+  let k = 0;
+  for (let i = 0; i < ALL.length; i++) {
+    const c = crc.get(ALL[i]);
+    let d = have.get(c);
+    if (!d) {
+      d = await readSector(ALL[i], c); have.set(c, d); k++;
+      st("on copie… " + k + " / " + todo + " (" + (k * 4 / ((performance.now() - t0) / 1000)).toFixed(1) + " Ko/s)", k / todo);
+    }
+    data.set(d, i * 4096);
+  }
+  const b = { id: Date.now() + "-" + Math.random().toString(36).slice(2, 7), date: Date.now(), name: dev.name || "FM-1", note, data };
+  await store("readwrite", s => s.put(b));
+  const back = await store("readonly", s => s.get(b.id));                   // (read back from the phone: it is really there)
+  if (!back || crc32(back.data) !== crc32(data)) throw new Error("le téléphone n'a pas gardé la sauvegarde");
+  log("sauvegarde : " + ALL.length + " secteurs, " + k + " lus");
+  return { b, crc };
+}
+async function writeSector(s, d, chunk) {
+  const c = crc32(d);
+  for (let tries = 0; ; tries++) {
+    await send([0x42, s]);
+    for (let o = 0; o < 4096; o += chunk) await send([0x44, s, o & 0xFF, o >> 8, ...d.subarray(o, Math.min(4096, o + chunk))]);
+    await send([0x45, s, c & 0xFF, (c >>> 8) & 0xFF, (c >>> 16) & 0xFF, c >>> 24]);
+    const e = await wait("e", 20000);
+    if (e[1] === s && e[2] === 1) return;
+    if (e[2] === 2) throw new Error("le FM-1 n'arrive pas à écrire le secteur " + s.toString(16) + " (flash)");
+    if (tries >= 3) throw new Error("le secteur " + s.toString(16) + " n'arrive pas entier");
+  }
+}
+/* a restore cut on the way: the FM-1 waits, writing; only the same one may go on (else it is an install, not ours) */
+const mark = { get() { try { return localStorage.getItem("fm1-remise"); } catch { return null; } }, set(v) { try { v ? localStorage.setItem("fm1-remise", v) : localStorage.removeItem("fm1-remise"); } catch {} } };
+
+async function run(f) {
+  if (busy) return;
+  busy = true; $("save").disabled = true; draw();
+  let lock = null;
+  try { lock = await navigator.wakeLock.request("screen"); } catch {}
+  try { await f(); } catch (e) { log(String(e)); st(e.name === "NotFoundError" ? "aucun FM-1 choisi" : "raté : " + e.message, undefined, "bad"); }
+  try { lock && await lock.release(); } catch {}
+  try { dev && dev.gatt.connected && dev.gatt.disconnect(); } catch {}
+  busy = false; $("save").disabled = false; draw();
+}
+$("save").onclick = () => run(async () => {
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+  const L = await connect();
+  if (L.resumed) throw new Error("le FM-1 est au milieu d'une écriture : finis-la d'abord (REMETTRE ici, ou la page MAJ)");
+  const { b } = await backup(L, "");
+  st("sauvegardé ✔  " + content(b) + ". HOME sur le FM-1 pour revenir. Pense à FICHIER pour en garder une copie.", 1, "good");
+});
+function restore(b, z) {
+  return run(async () => {
+    const L = await connect(), key = b.id + "/" + z.k;
+    if (L.resumed && mark.get() !== key) throw new Error("le FM-1 est au milieu d'une autre écriture : finis-la d'abord (la même remise, ou la page MAJ)");
+    const crc = L.resumed ? await table(L, z.secs) : (await backup(L, "avant remise")).crc;
+    const diff = z.secs.filter(s => crc.get(s) !== crc32(part(b, s)));
+    log(diff.length + " secteurs à remettre");
+    if (!diff.length && !L.resumed) { mark.set(null); return st("tout y est déjà : rien à remettre. HOME sur le FM-1 pour revenir.", 1, "good"); }
+    await send([0x47, diff.length, 0]);
+    if (!L.resumed) st("appuie sur PLAY sur le FM-1 pour remettre la sauvegarde (il affiche INSTALL, c'est normal). HOME : annuler.", 0);
+    const g = await wait("g", 180000);
+    if (!g[1]) throw new Error("le FM-1 refuse");
+    mark.set(key);
+    const t0 = performance.now();
+    try {
+      for (let k = 0; k < diff.length; k++) {
+        await writeSector(diff[k], part(b, diff[k]), L.chunk);
+        st("on remet… " + (k + 1) + " / " + diff.length + " (" + ((k + 1) * 4 / ((performance.now() - t0) / 1000)).toFixed(1) + " Ko/s) : ne l'éteins pas", (k + 1) / diff.length);
+      }
+      const after = await table(L, z.secs);
+      if (z.secs.some(s => after.get(s) !== crc32(part(b, s)))) throw new Error("un bout ne correspond pas");
+      await send([0x43]);
+      const c = await wait("c", 15000);
+      if (!c[1]) throw new Error("le FM-1 n'a pas fini");
+    } catch (e) { throw new Error(e.message + ". Le FM-1 attend : refais la même remise, elle reprend où elle en était"); }
+    mark.set(null);
+    st("remis et vérifié ✔  le FM-1 redémarre tout seul", 1, "good");
+  });
+}
+
+/* ---- the file */
+const when = (t) => new Date(t).toLocaleString("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+function toFile(b) {
+  const d = new Date(b.date), p = (n) => String(n).padStart(2, "0");
+  const head = "FM1MEM1\n" + JSON.stringify({ date: b.date, name: b.name, note: b.note, crc: crc32(b.data) }) + "\n";
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([head, b.data], { type: "application/octet-stream" }));
+  a.download = "FM-1 " + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + "h" + p(d.getMinutes()) + ".fm1mem";
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+$("file").onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = "";
+  if (!f) return;
+  try {
+    const u = new Uint8Array(await f.arrayBuffer());
+    if (new TextDecoder().decode(u.subarray(0, 8)) !== "FM1MEM1\n") throw new Error("pas une sauvegarde du FM-1");
+    const e = u.indexOf(10, 8), h = JSON.parse(new TextDecoder().decode(u.subarray(8, e))), data = u.slice(e + 1);
+    if (data.length !== ALL.length * 4096 || crc32(data) !== h.crc) throw new Error("fichier abîmé");
+    if ((await all()).some(b => b.date === h.date && crc32(b.data) === h.crc)) return st("cette sauvegarde est déjà dans la liste");
+    await store("readwrite", s => s.put({ id: Date.now() + "-f", date: +h.date || Date.now(), name: String(h.name || "FM-1").slice(0, 40), note: String(h.note || "").slice(0, 60), data }));
+    st("fichier ajouté à la liste", 1, "good"); draw();
+  } catch (e) { st("raté : " + e.message, undefined, "bad"); }
+};
+
+/* ---- the list */
+let open = null;
+function arm(b, txt, f) { let t = 0; const was = b.textContent; b.onclick = () => { if (t) { clearTimeout(t); t = 0; b.classList.remove("arm"); b.textContent = was; f(); } else { b.classList.add("arm"); b.textContent = txt; t = setTimeout(() => { t = 0; b.classList.remove("arm"); b.textContent = was; }, 4000); } }; }
+async function draw() {
+  let l;
+  try { l = await all(); } catch (e) { $("list").replaceChildren(el("div", "none", "ce navigateur refuse de garder des données (navigation privée ?)")); return; }
+  const rows = l.map(b => {
+    const r = el("div", "row"), a = el("div", "acts");
+    r.append(el("b", "", when(b.date)), el("small", "", b.name + (b.note ? " · " + b.note : "")), el("small", "", content(b)));
+    const put = el("button", "", "REMETTRE"), fi = el("button", "", "FICHIER"), del = el("button", "del", "EFFACER");
+    put.onclick = () => { open = open === b.id ? null : b.id; draw(); };
+    fi.onclick = () => toFile(b);
+    arm(del, "SÛR ?", async () => { await store("readwrite", s => s.delete(b.id)); draw(); });
+    for (const x of [put, del]) x.disabled = busy;
+    a.append(put, fi, del);
+    if (open === b.id && !busy) {
+      const z = el("div", "zones");
+      for (const o of ZONES) { const k = el("button", "", o.nm); arm(k, "ENCORE UNE FOIS POUR LANCER", () => { open = null; restore(b, o); }); z.append(k, el("small", "", o.what)); }
+      a.append(z);
+    }
+    r.append(a);
+    return r;
+  });
+  $("list").replaceChildren(...(rows.length ? rows : [el("div", "none", "rien encore")]));
+}
+draw();
+</script>
+</body></html>
